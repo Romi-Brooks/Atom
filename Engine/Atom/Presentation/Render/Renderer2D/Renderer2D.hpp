@@ -26,6 +26,10 @@
 
 #include <Atom/Build/GraphicsExport.hpp>
 
+namespace atom::fs {
+class AssetPath;
+}
+
 namespace atom::render {
 
 class Font;
@@ -186,6 +190,21 @@ class ATOM_GRAPHICS_API Renderer2D {
         // Creates a font from TTF/TTC bytes (kept alive by the renderer until
         // DestroyFont() / Shutdown()).
         auto LoadFontFromMemory(std::span<const std::byte> font_data) -> Font*;
+
+        // Loads the engine's English-only host fallback (a Latin system face).
+        // Returns nullptr when the host has none; localized text must use
+        // LoadFont()/LoadFontFromMemory() with an application-supplied font.
+        auto LoadFallbackFont() -> Font*;
+
+        // Loads a custom font (any language) through the global Vfs. The mount
+        // must already exist. URI examples: res://Fonts/NotoSansCJK.ttc.
+        auto LoadFont(const fs::AssetPath& path) -> Font*;
+
+        // Loads a custom font from a native file path through the engine FS
+        // layer. Use this for a developer-supplied local font; packaged fonts
+        // should use LoadFont() so the mount/package stays the source of truth.
+        auto LoadFontFromFile(const std::filesystem::path& path) -> Font*;
+
         auto DestroyFont(Font* font) -> void;
 
         [[nodiscard]] auto GetWhiteTexture() const -> Texture*;
@@ -362,14 +381,9 @@ class ATOM_GRAPHICS_API Renderer2D {
         // TexturePoolState. Replaced by Initialize(), invalidated by Shutdown().
         std::shared_ptr<TexturePoolState> texture_pool_state_ = std::make_shared<TexturePoolState>();
         render::Sampler2D sampler_ = render::invalid_sampler_2d;
-        // Glyph atlas texels are raster coverage data, not colour artwork.
-        // Sampling them at exact texel centres avoids a glyph's transparent
-        // gutter bleeding into narrow strokes.
+        // Interpolate glyph coverage for fractional glyph positions and UI scaling.
         render::Sampler2D glyph_sampler_ = render::invalid_sampler_2d;
-        // Nearest/Clamp, for pixel art. Separate from the glyph sampler even though the
-        // descriptor is identical: one exists for text quality, the other is a caller
-        // choice, and sharing them would make a future glyph-sampler change silently
-        // change how sprites look.
+        // Nearest/Clamp for pixel-art sprites.
         render::Sampler2D nearest_sampler_ = render::invalid_sampler_2d;
         bool initialized_ = false;
         bool in_frame_ = false;

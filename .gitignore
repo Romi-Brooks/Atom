@@ -20,3 +20,7 @@ learning-guide
 # directory, and ignoring it wholesale would silently drop new engine sources.
 /Log/*.log
 *.log
+
+# Built content packages. Fonts used by a game travel inside these archives
+# (never as loose .ttf/.ttc files in the repository or the engine tree).
+*.apkg

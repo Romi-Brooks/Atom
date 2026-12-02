@@ -218,6 +218,11 @@
 - [x] `Log` 提供线程安全的 RAII subscription；`LogDebugger` 是 `DebugPanel` 子类，与自定义面板平级 `Attach`，不再经由 `SetLoggerEnabled` 托管。
 - [x] 可见性 `SetEnabled` 与生命周期 `Attach/Detach` 分离；调试面板默认槽位由 `Debugger/PanelLayout` 写入，ImGui `IniFilename=nullptr`，不再依赖 imgui.ini。
 - [x] 目录：`Debugger/`（DebugPanel、LogDebugger、FontLoader、PanelLayout、Overlay）；`Window/` 仅保留窗口/Screen/OverlayManager。
+- [x] `NewFrame()` / `Render()` 必须成对出现在 **Overlay 阶段**（即设备 `BeginFrame()` 成功之后），
+      不能把 `NewFrame()` 放在 Update observer：`BeginFrame()` 失败（最小化时 swapchain 纹理为空、swapchain 重建、
+      resize）时 Runtime 会跳过整个 Overlay 阶段，留在 Update 阶段的半开帧会让下一帧命中
+      `imgui.cpp` 的 "Forgot to call Render() or EndFrame()" 断言，并让退出路径在销毁未收尾的上下文时 abort。
+      `OverlayManager` 现在在同一回调内先 `NewFrame()`、再画 panel、最后 `Render()`；最小化/还原回归通过。
 - 验收：同一窗口可挂多个 ImGui Overlay 而不互相覆盖。
 
 ### ARCH-114：Packager 路径与编码加固
@@ -510,10 +515,21 @@ JobSystem 支持固定 worker、依赖任务、优先级和协助等待。已修
 - [ ] 补齐自研 WavProf 的压缩 WAV 支持后，移除或对调兜底顺序。
 - [ ] 评估为 `.mp3` / 未来格式增加候选（当前 `SDLMIXER_*` 格式解码器全部为 OFF，`MIX_LoadAudio` 在本构建中无法解码任何格式）。
 
-### AUDIO-003：设备 Stream 数量与复用
+### AUDIO-003：设备 Stream 数量与复用 / 热插拔 / 空闲暂停
 
-- [!] 当前并发规模下暂不处理。
-- [ ] 对高并发 SFX 做 benchmark，再决定维持独立 stream、建立 stream pool 或使用共享软件混音。
+- [x] 改为"一个设备 + 每 source 一条转换流"：`SDL3AudioBackend` 只打开一条设备流（首次 Play 时打开，后端销毁时关闭），
+      各 source 只持有一条 `SDL_CreateAudioStream(源格式 → mix 格式)`，由后端混音回调统一拉取/相加。
+      播放一个 SFX 不再 `SDL_OpenAudioDeviceStream` / `SDL_DestroyAudioStream` 一次设备，默认设备迁移也只有一条流需要 SDL 迁移。
+      见 `Backend/SDL3/Audio/SDL3AudioMix.hpp` 与 `Backend/Composition/README-CN.md`「一个设备，多个解码器」。
+- [x] 订阅 `SDL_EVENT_AUDIO_DEVICE_ADDED / REMOVED / FORMAT_CHANGED`（`SDL_AddEventWatch` 只记录事件，`AudioDevice` 服务线程执行）：
+      播放设备被移除时重建输出流；没有默认设备时关闭输出流并每秒重试，设备回来后自动恢复；格式变化只记录与 mix 总线不同的采样率；
+      录音设备与无关设备忽略；启动时 SDL 的 ADDED 事件不会为静音游戏打开设备。
+      验证：合成 REMOVED 后音频继续（`Playback device removed; output stream rebuilt ...`），合成 ADDED/FORMAT_CHANGED/录音移除均按预期忽略或只记日志。
+- [x] 空闲暂停：连续 5 秒没有 source 处于 Playing 时暂停设备流（INFO），下一次 `Play()` 通过 `WakeForPlayback()` 自动恢复。
+      验证：探针 Play 2 s → Stop → 5 s 后出现 `Output stream paused after 5 s without playback`，再次 Play 后 audible 帧计数继续增长（恢复成功）。
+- [ ] 混音回调目前对每条 source 做一次 `SDL_GetAudioStreamData` + 一次浮点相加；高 voice 数（>32）时再评估单缓冲拉取或 SIMD/批量混音。
+- [ ] 混音总线的采样率在首次确定后固定（默认设备换到不同采样率时由输出流转换）；如需彻底消除这次转换，可在无播放时重建全部转换流。
+- [ ] 设备热插拔只用合成 SDL 事件验证过，尚未在"真拔蓝牙/切换默认设备"的物理场景回归；长时间压测（3 h）无异常。
 
 ### AUDIO-004：音频格式覆盖
 
@@ -593,7 +609,7 @@ JobSystem 支持固定 worker、依赖任务、优先级和协助等待。已修
 
 ### RENDER-005：Atom 文本与字体系统
 
-- [-] Renderer2D 已增加独立于 ImGui 的内存 Font、UTF-8 解码、FreeType 栅格与多页 GlyphAtlas；CJK fallback、文件/VFS/DPI 策略和 HarfBuzz shaping 待实现。
+- [-] Renderer2D 已增加独立于 ImGui 的内存 Font、UTF-8 解码、FreeType 栅格与多页 GlyphAtlas；引擎已提供 `SystemFont` 英文 fallback 与 VFS/文件/内存三种 custom 字体加载。CJK 多字体 fallback、DPI 策略和 HarfBuzz shaping 仍待实现（W4 暂缓）。
 - [x] 字形栅格结果保持后端无关，由 RenderDevice 上传 atlas；公共 API 不暴露 ImGui、SDL 或平台字体类型。
 - [-] SDL_GPU/D3D12 的活动 glyph atlas 脏矩形上传会产生随机缺字；目前新增字形时回退为整页上传以保证像素正确。待 `RENDER-012` 的带版本、字节预算与截图 golden 的上传队列落地后，才能安全恢复分片上传。
 - [x] 英文 ASCII 单词按整体换行、tab 对齐至列停靠点、CRLF 的 `\r` 被忽略；缺字尝试显示当前字体的 `.notdef` glyph。
@@ -601,7 +617,7 @@ JobSystem 支持固定 worker、依赖任务、优先级和协助等待。已修
 - [ ] `.notdef` 不是 fallback：需要 `FontProvider` 管理字体族、覆盖范围与回退链，并保证度量、baseline 和缓存键与实际选中的字体一致。
 - [ ] atlas 尺号已量化到 0.5px，但图集/页面尚无内存预算与 LRU；淘汰必须与 GPU 延迟释放和正在录制的 draw packet 生命周期协同。
 - [ ] FreeType 已提供字体加载、hinting、度量和字形栅格；连字、组合音标、阿拉伯文/Indic 重排、OpenType feature/variation/DPI 实例仍须由 HarfBuzz + TextLayout 路径提供。
-- 现状：`atom::debugger::FontLoader` 只修复 Debugger 的 ImGui font atlas，不是 Atom Renderer 的字体实现，不应被正式游戏 UI 依赖。
+- 现状：`atom::debugger::FontLoader` 只服务 Debugger 的 ImGui font atlas（英文 fallback + custom），不是 Atom Renderer 的字体实现，不应被正式游戏 UI 依赖。
 
 ### RENDER-007：SDLGPU 内部组件化
 

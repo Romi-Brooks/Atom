@@ -105,6 +105,8 @@ namespace {
 
 
 auto atom::platform::ApplicationMain(int argc, char** argv) -> int {
+    (void)argc;
+    (void)argv;
     atom::Log::SetConsoleOutputUtf8();
 
     // Persist the log to Log/<YYYYMMDD-HHMMSS>.log (the on-screen viewer keeps
@@ -117,7 +119,13 @@ auto atom::platform::ApplicationMain(int argc, char** argv) -> int {
 
     atom::AudioMixer mixer;
     atom::MusicPlayer music{mixer};
-    const std::string music_root = argc > 1 ? std::string{argv[1]} : std::string{MusicPath};
+
+    // Source-level configuration. Set a custom interface font path here (any
+    // language); an empty path uses the engine's English fallback. Examples do
+    // not expose command-line options; edit this line instead.
+    constexpr const char* interface_font_path = "";
+
+    const std::string music_root = MusicPath;
     auto paths = LoadTrackPaths(music_root);
 
     // Mount the music directory as res:// so audio loads go through the VFS
@@ -199,7 +207,7 @@ auto atom::platform::ApplicationMain(int argc, char** argv) -> int {
     debugger.Attach(window);
 
     auto renderer_shutdown = application.AddShutdownObserver([music_card_screen] { music_card_screen->Shutdown(); });
-    music_card_screen->LoadInterfaceFont();
+    music_card_screen->SetInterfaceFontPath(interface_font_path);
 
     application.Run();
     return 0;

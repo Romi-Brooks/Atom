@@ -25,7 +25,8 @@ constexpr std::size_t vertex_stride = sizeof(render::Vertex2D);
 static_assert(vertex_stride == 32, "Vertex2D layout must stay a clean 32 bytes");
 
 auto CreatePostProcessPipeline(SDL_GPUDevice* device, SDL_GPUTextureFormat target_format, SDL_GPUShader* vertex,
-                               SDL_GPUShader* fragment, const char* label) -> SDL_GPUGraphicsPipeline* {
+                               SDL_GPUShader* fragment, const char* label, bool premultiplied_alpha)
+    -> SDL_GPUGraphicsPipeline* {
     if (!vertex || !fragment)
         return nullptr;
     SDL_GPUGraphicsPipelineCreateInfo info{};
@@ -42,7 +43,8 @@ auto CreatePostProcessPipeline(SDL_GPUDevice* device, SDL_GPUTextureFormat targe
     SDL_GPUColorTargetDescription color{};
     color.format = target_format;
     color.blend_state.enable_blend = true;
-    color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    color.blend_state.src_color_blendfactor =
+        premultiplied_alpha ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_SRC_ALPHA;
     color.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
     color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
     color.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
@@ -151,8 +153,10 @@ auto GetOrCreateSDLGPUPostProcessPipeline(SDL_GPUDevice* device, const SDL_GPUTe
     *slot = nullptr;
     if (auto* vertex = *pipelines.post_vertex) {
         const std::string filename = std::string{label} + ".frag.glsl";
-        if (auto* fragment = LoadSDLGPUShader(device, shader_root, filename.c_str(), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1)) {
-            *slot = CreatePostProcessPipeline(device, target_format, vertex, fragment, label);
+        if (auto* fragment =
+                LoadSDLGPUShader(device, shader_root, filename.c_str(), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1)) {
+            *slot = CreatePostProcessPipeline(device, target_format, vertex, fragment, label,
+                                              effect == render::PostProcess2DEffect::GaussianBlur);
             SDL_ReleaseGPUShader(device, fragment);
         }
     }

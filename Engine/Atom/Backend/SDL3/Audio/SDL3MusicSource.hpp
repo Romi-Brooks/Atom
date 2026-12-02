@@ -11,14 +11,21 @@
 #include <SDL3/SDL.h>
 
 #include <Atom/Backend/Contracts/Audio/AudioSourceRegistry.hpp>
+#include <Atom/Backend/SDL3/Audio/SDL3AudioMix.hpp>
 
 #include <Atom/Build/BackendsExport.hpp>
 
 namespace atom::backend::sdl3 {
 
-class ATOM_BACKENDS_API SDL3MusicSource final : public atom::audio::BackendOwnedSource {
+class SDL3AudioBackend;
+
+// Fully buffered music source: the decoded PCM lives in this object and a
+// decode thread feeds the source's SDL_AudioStream *converter*. The converter
+// only changes format/rate; the device belongs to the backend, which pulls this
+// source from its single mix callback.
+class ATOM_BACKENDS_API SDL3MusicSource final : public atom::audio::BackendOwnedSource, public SDL3MixSource {
     public:
-        explicit SDL3MusicSource(std::vector<uint8_t> pcmData, const SDL_AudioSpec& spec);
+        SDL3MusicSource(std::vector<uint8_t> pcmData, const SDL_AudioSpec& spec, SDL3AudioBackend& backend);
         ~SDL3MusicSource() override;
 
         auto Play() -> void override;
@@ -34,10 +41,18 @@ class ATOM_BACKENDS_API SDL3MusicSource final : public atom::audio::BackendOwned
         [[nodiscard]] auto IsSeekable() const -> bool override;
         [[nodiscard]] auto IsFinished() const -> bool override;
 
+        // SDL3MixSource: adds this source's converted block into the mix bus.
+        // Runs on the audio thread.
+        auto Mix(float* dst, float* temp, int frames) -> void override;
+        [[nodiscard]] auto IsPlaying() const -> bool override;
+
     protected:
         auto ReleaseBackendHandles() -> void override;
 
     private:
+        SDL3AudioBackend* backend_ = nullptr;
+        // Converter stream: source spec -> backend mix spec. Not a device
+        // stream; the backend owns the only device.
         SDL_AudioStream* stream_ = nullptr;
 
         std::vector<uint8_t> pcm_data_;
@@ -52,7 +67,7 @@ class ATOM_BACKENDS_API SDL3MusicSource final : public atom::audio::BackendOwned
         std::thread decode_thread_;
         std::atomic<bool> thread_running_{false};
 
-        auto EnsureStream() -> bool;
+        [[nodiscard]] auto EnsureStream() -> bool;
         auto DecodeLoop() -> void;
 };
 

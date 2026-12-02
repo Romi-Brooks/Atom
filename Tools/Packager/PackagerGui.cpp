@@ -8,7 +8,6 @@
 #include <cmath>
 #include <deque>
 #include <filesystem>
-#include <fstream>
 #include <iomanip>
 #include <mutex>
 #include <set>
@@ -39,6 +38,11 @@ namespace ui = atom::ui;
 namespace window = atom::window;
 namespace platform = atom::platform;
 
+// Source-level custom fonts. Empty = engine English fallback. Set a native path
+// to load a font for any language; the tool does not expose CLI font options.
+constexpr const char* ui_font_path = "";
+constexpr const char* cjk_font_path = "";
+
 using atom::algo::Rect;
 using atom::input::Key;
 using atom::render::Color;
@@ -55,18 +59,6 @@ constexpr Color failure{255, 144, 133, 255};
 
 auto Contains(Rect r, float x, float y) -> bool {
     return x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
-}
-
-auto ReadFont(const std::filesystem::path& path) -> std::vector<std::byte> {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    const auto size = file.tellg();
-    if (size <= 0 || size > 64 * 1024 * 1024)
-        return {};
-    std::vector<std::byte> bytes(static_cast<std::size_t>(size));
-    file.seekg(0);
-    if (!file.read(reinterpret_cast<char*>(bytes.data()), size))
-        return {};
-    return bytes;
 }
 
 auto SizeLabel(std::uint64_t bytes) -> std::string {
@@ -105,7 +97,8 @@ struct DialogResult {
 
 class PackagerScreen final : public atom::Screen {
     public:
-        PackagerScreen(atom::runtime::Application& app, unsigned frame_limit) : app_(app), frames_left_(frame_limit) {
+        PackagerScreen(atom::runtime::Application& app, unsigned frame_limit)
+            : app_(app), frames_left_(frame_limit) {
             using namespace atom::layout;
             LayoutStyle row;
             row.flex_direction = FlexDirection::Row;
@@ -150,20 +143,13 @@ class PackagerScreen final : public atom::Screen {
             }
             if (!renderer_.Initialize(device, shaders))
                 return false;
-#ifdef _WIN32
-            font_bytes_ = ReadFont("C:/Windows/Fonts/segoeui.ttf");
-            cjk_font_bytes_ = ReadFont("C:/Windows/Fonts/msyh.ttc");
-#elif defined(__APPLE__)
-            font_bytes_ = ReadFont("/System/Library/Fonts/Helvetica.ttc");
-            cjk_font_bytes_ = ReadFont("/System/Library/Fonts/PingFang.ttc");
-#else
-            font_bytes_ = ReadFont("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
-            cjk_font_bytes_ = ReadFont("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc");
-#endif
-            if (!font_bytes_.empty())
-                font_ = renderer_.LoadFontFromMemory(font_bytes_);
-            if (!cjk_font_bytes_.empty())
-                cjk_font_ = renderer_.LoadFontFromMemory(cjk_font_bytes_);
+            // The UI never searches the host for a font. English uses the
+            // engine fallback; set ui_font_path/cjk_font_path in source for a
+            // localized custom font.
+            font_ = ui_font_path[0] != '\0' ? renderer_.LoadFontFromFile(ui_font_path)
+                                            : renderer_.LoadFallbackFont();
+            if (cjk_font_path[0] != '\0')
+                cjk_font_ = renderer_.LoadFontFromFile(cjk_font_path);
             if (!font_)
                 font_ = cjk_font_;
             return font_ != nullptr;
@@ -549,7 +535,6 @@ class PackagerScreen final : public atom::Screen {
         atom::render::Renderer2D renderer_;
         atom::render::Font* font_ = nullptr;
         atom::render::Font* cjk_font_ = nullptr;
-        std::vector<std::byte> font_bytes_, cjk_font_bytes_;
         ui::UiTree toolbar_;
         ui::NodeId browse_button_ = ui::invalid_node;
         ui::NodeId build_button_ = ui::invalid_node;

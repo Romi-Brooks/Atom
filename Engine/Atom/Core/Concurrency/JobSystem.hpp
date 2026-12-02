@@ -37,8 +37,11 @@ class ATOM_CORE_API JobSystem {
         // Process-wide singleton, mirroring Log/TimeSystem access style.
         [[nodiscard]] static auto GetInstance() -> JobSystem&;
 
+        // Hardware concurrency hint, available before Start(). Falls back to 1 if unknown.
+        [[nodiscard]] static auto GetLogicalProcessorCount() noexcept -> std::size_t;
+
         // Optional pre-start tuning. Must be called before Start().
-        //   worker_count = 0 means "hardware_concurrency() - 1", clamped to >= 1.
+        //   worker_count = 0 means "GetLogicalProcessorCount() - 1", clamped to >= 1.
         auto Configure(std::size_t worker_count = 0) -> void;
 
         // Spawn workers. Idempotent: a second call with a running system is a

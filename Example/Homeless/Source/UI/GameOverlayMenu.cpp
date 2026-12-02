@@ -18,10 +18,10 @@ constexpr auto lcd = atom::color::Color{151, 185, 161, 255};
 
 constexpr std::array modes{atom::window::WindowMode::ExclusiveFullscreen, atom::window::WindowMode::Borderless,
                            atom::window::WindowMode::Windowed};
-constexpr std::array mode_names{"Fullscreen", "Borderless", "Windowed"};
+constexpr std::array mode_names{"全屏", "无边框窗口", "窗口化"};
 constexpr std::array present_modes{atom::render::PresentMode::Immediate, atom::render::PresentMode::VSync,
                                    atom::render::PresentMode::Mailbox};
-constexpr std::array present_names{"Immediate", "VSync", "Mailbox"};
+constexpr std::array present_names{"三倍缓冲", "双倍缓冲", "开启"};
 constexpr std::array<unsigned, 6> frame_rates{0, 30, 60, 120, 144, 240};
 
 template <typename Values, typename Value> auto IndexOf(const Values& values, const Value& value) -> int {
@@ -181,11 +181,11 @@ auto GameOverlay::DrawMenu() -> void {
     Fill(panel, ink);
     Outline(panel, line);
     Fill({panel.x, panel.y, panel.width, 2}, lcd);
-    Text(page_ == Page::Pause ? "Paused" : "Settings", panel.x + 12, panel.y + 12, 17);
+    Text(page_ == Page::Pause ? "暂停" : "设定", panel.x + 12, panel.y + 12, 17);
     if (page_ == Page::Pause) {
-        Button(MenuRow(0), "Continue");
-        Button(MenuRow(1), "Settings");
-        Button(MenuRow(2), "Quit");
+        Button(MenuRow(0), "继续");
+        Button(MenuRow(1), "设定");
+        Button(MenuRow(2), "退出");
         return;
     }
 
@@ -200,8 +200,8 @@ auto GameOverlay::DrawMenu() -> void {
         std::to_string(static_cast<int>(mixer_.GetSFXVolume())) + "%",
         std::to_string(static_cast<int>(mixer_.GetMusicVolume())) + "%",
     };
-    constexpr std::array labels{"Window Mode",  "Resolution", "Frame Rate",
-                                "Present Mode", "SFX Volume", "Music Volume"};
+    constexpr std::array labels{"窗口模式",  "分辨率", "帧率限制",
+                                "垂直同步", "环境音量", "音乐音量"};
     for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
         const auto row = MenuRow(i);
         Button(row, labels[i]);
@@ -210,7 +210,7 @@ auto GameOverlay::DrawMenu() -> void {
         Text(values[i], value_left + 13, row.y + 4, 10);
         Text(">", row.x + row.width - 12, row.y + 4, 10);
     }
-    Button(MenuRow(6), "Back");
+    Button(MenuRow(6), "返回");
 }
 
 } // namespace homeless

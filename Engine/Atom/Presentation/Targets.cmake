@@ -49,7 +49,7 @@ add_library(Atom_Renderer2D ${ATOM_ENGINE_LIBRARY_TYPE}
 )
 target_include_directories(Atom_Renderer2D PUBLIC "${PROJECT_SOURCE_DIR}/Engine")
 target_link_libraries(Atom_Renderer2D PUBLIC Atom_Backend_Contracts Atom_Render_Pipeline Atom_Render_Core Atom_Text)
-target_link_libraries(Atom_Renderer2D PRIVATE Atom_Log)
+target_link_libraries(Atom_Renderer2D PRIVATE Atom_Log Atom_FS Atom_SystemFont)
 
 # Game UI — retained widgets over Layout, normalized input, and a
 # screen-space Renderer2D canvas. Runtime-owned pages may consume this module;

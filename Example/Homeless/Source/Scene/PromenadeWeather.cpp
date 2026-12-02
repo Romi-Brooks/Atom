@@ -7,13 +7,6 @@
 
 namespace homeless {
 
-namespace {
-
-constexpr auto white = atom::color::Color::White();
-constexpr auto nearest = atom::render::Filter2D::Nearest;
-
-} // namespace
-
 auto PromenadeScreen::SetUpWeather() -> bool {
     if (!textures_.Resolve(snow_uri) || !textures_.Resolve(breath_uri))
         return false;
@@ -69,7 +62,7 @@ auto PromenadeScreen::SetUpWeather() -> bool {
 }
 
 auto PromenadeScreen::UpdateWeather(float seconds) -> void {
-    weather_time_ = std::fmod(weather_time_ + seconds, 628.31854f);
+    weather_time_ = std::fmod(weather_time_ + seconds, water_cycle_seconds);
     snow_.Advance(seconds);
     const auto emit = [&](std::string_view layer, float rate, float& remainder) {
         remainder += rate * seconds;
@@ -81,20 +74,6 @@ auto PromenadeScreen::UpdateWeather(float seconds) -> void {
     };
     emit("far", 36.0f * world_width_ / scene_width, far_snow_);
     emit("near", 12.0f * world_width_ / scene_width, near_snow_);
-}
-
-auto PromenadeScreen::DrawWater(float left, float right) -> void {
-    const float gust = 1.15f + 0.7f * std::sin(weather_time_ * 0.19f);
-    for (const auto& span : water_spans_) {
-        if (span.x >= right || span.x + span.width <= left)
-            continue;
-        const float sway = std::round(gust * std::sin(span.y * 0.69f - weather_time_ * 1.8f));
-        if (sway != 0) {
-            auto source = span;
-            source.x += sway;
-            renderer_.DrawTexture(*waterfront_, span, white, &source, false, false, nearest);
-        }
-    }
 }
 
 } // namespace homeless

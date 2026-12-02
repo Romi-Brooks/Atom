@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <vector>
 
 #include <Atom/World/ECS/EntityWorld.hpp>
 #include <Atom/Resources/Media/Audio/Mixing/AudioMixer.hpp>
@@ -20,16 +19,19 @@
 #include "Pedestrians.hpp"
 #include "SceneAudio.hpp"
 #include "Traffic.hpp"
+#include "WaterReflection.hpp"
 #include "UI/GameOverlay.hpp"
 
 namespace homeless {
 
 struct StreetEntrance;
+class PromenadeAssets;
 
 class PromenadeScreen final : public atom::Screen {
     public:
         [[nodiscard]] static auto Create(atom::render::IRenderDevice& device, const std::filesystem::path& directory,
-                                         unsigned frame_limit, bool& render_failed) -> std::unique_ptr<PromenadeScreen>;
+                                         bool& render_failed, PromenadeAssets& prepared)
+            -> std::unique_ptr<PromenadeScreen>;
         auto Render(atom::render::IRenderDevice& device) -> void override;
         auto HandleEvent(const atom::window::IEvent& event) -> bool override;
         auto BeginFrame(std::uint32_t, float, float alpha) -> void override {
@@ -47,7 +49,7 @@ class PromenadeScreen final : public atom::Screen {
         enum class Area { Waterfront, Street };
         enum class Fade { None, Out, In };
 
-        PromenadeScreen(std::unique_ptr<atom::ecs::EntityWorld> world, unsigned frame_limit, bool& render_failed,
+        PromenadeScreen(std::unique_ptr<atom::ecs::EntityWorld> world, bool& render_failed,
                         atom::random::Rng scene_rng);
         auto SetUpWorld() -> bool;
         auto CheckAreaExit(int direction, float x) -> bool;
@@ -62,7 +64,6 @@ class PromenadeScreen final : public atom::Screen {
         auto StepAnimation(float seconds) -> void;
         auto PlayFootstep() -> void;
         auto UpdateBreath(float seconds, bool walking) -> void;
-        auto DrawWater(float left, float right) -> void;
 
         std::unique_ptr<atom::ecs::EntityWorld> world_;
         atom::render::Renderer2D renderer_{};
@@ -85,7 +86,7 @@ class PromenadeScreen final : public atom::Screen {
         std::size_t last_footstep_ = 0;
         atom::render::Renderer2D::Texture* waterfront_ = nullptr;
         atom::render::Renderer2D::Texture* street_ = nullptr;
-        std::vector<atom::algo::Rect> water_spans_{};
+        WaterReflection water_{};
         Area area_ = Area::Waterfront;
         Fade fade_ = Fade::None;
         float fade_opacity_ = 0.0f;

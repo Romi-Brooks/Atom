@@ -150,3 +150,12 @@ target_include_directories(Atom_UTF8 PUBLIC "${PROJECT_SOURCE_DIR}/Engine")
 # Atom_Backend_Contracts used to make Filesystem -> Utf8 -> Contracts a cycle
 # once the contracts declared their real Filesystem dependency below.
 target_link_libraries(Atom_UTF8 PUBLIC Atom_3rd_UtfCpp)
+
+# System font discovery — the engine's English-only fallback. It deliberately
+# searches only Latin faces: localized text is supplied by the application as a
+# custom font so every platform renders the same bytes.
+add_library(Atom_SystemFont ${ATOM_ENGINE_LIBRARY_TYPE}
+    Engine/Atom/Core/Utilities/Font/SystemFont.hpp
+    Engine/Atom/Core/Utilities/Font/SystemFont.cpp
+)
+target_include_directories(Atom_SystemFont PUBLIC "${PROJECT_SOURCE_DIR}/Engine")

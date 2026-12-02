@@ -6,12 +6,7 @@
  * The ScreenManager owns page navigation; each page owns only its local UiTree.
  */
 
-#include <array>
-#include <cstddef>
-#include <filesystem>
-#include <fstream>
 #include <memory>
-#include <vector>
 
 #include <Atom/AtomMain.hpp>
 #include <Atom/Runtime/Application.hpp>
@@ -82,7 +77,6 @@ class UiSurface final {
             if (renderer_.IsInitialized())
                 renderer_.Shutdown();
             font_ = nullptr;
-            font_bytes_.clear();
         }
 
     private:
@@ -96,33 +90,12 @@ class UiSurface final {
         }
 
         auto LoadFont() -> void {
-#ifdef _WIN32
-            constexpr std::array candidates{"C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf"};
-#else
-            constexpr std::array candidates{"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                                            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"};
-#endif
-            for (const auto* path : candidates) {
-                if (!std::filesystem::exists(path))
-                    continue;
-                std::ifstream file{path, std::ios::binary | std::ios::ate};
-                if (!file)
-                    continue;
-                const auto size = file.tellg();
-                if (size <= 0)
-                    continue;
-                font_bytes_.resize(static_cast<std::size_t>(size));
-                file.seekg(0, std::ios::beg);
-                if (file.read(reinterpret_cast<char*>(font_bytes_.data()), size) &&
-                    (font_ = renderer_.LoadFontFromMemory(font_bytes_))) {
-                    return;
-                }
-                font_bytes_.clear();
-            }
+            // English-only engine bootstrap; localized UI must load its own
+            // font with renderer_.LoadFont(uri) / LoadFontFromMemory().
+            font_ = renderer_.LoadFallbackFont();
         }
 
         atom::render::Renderer2D renderer_{};
-        std::vector<std::byte> font_bytes_{};
         atom::render::Font* font_ = nullptr;
 };
 

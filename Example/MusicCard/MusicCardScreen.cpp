@@ -14,7 +14,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -368,47 +367,8 @@ auto MusicCardScreen::CommitSeekDrag() -> void {
     playback_query_timer_ = 1.0f;
 }
 
-auto MusicCardScreen::LoadInterfaceFont() -> bool {
-#ifdef _WIN32
-    constexpr std::array font_candidates{
-        "C:/Windows/Fonts/msyh.ttc",    "C:/Windows/Fonts/msyhbd.ttc",   "C:/Windows/Fonts/simhei.ttf",
-        "C:/Windows/Fonts/simsun.ttc",  "C:/Windows/Fonts/msgothic.ttc", "C:/Windows/Fonts/meiryo.ttc",
-        "C:/Windows/Fonts/meiryob.ttc", "C:/Windows/Fonts/yugothib.ttf", "C:/Windows/Fonts/yugothic.ttf",
-        "C:/Windows/Fonts/malgun.ttf",
-    };
-#else
-    constexpr std::array font_candidates{
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-    };
-#endif // _WIN32
-    for (const auto* font_path : font_candidates) {
-        if (!std::filesystem::exists(font_path))
-            continue;
-        std::ifstream stream{font_path, std::ios::binary | std::ios::ate};
-        if (!stream)
-            continue;
-        const auto size = stream.tellg();
-        if (size <= 0)
-            continue;
-        interface_font_data_.resize(static_cast<std::size_t>(size));
-        stream.seekg(0, std::ios::beg);
-        if (!stream.read(reinterpret_cast<char*>(interface_font_data_.data()), size)) {
-            interface_font_data_.clear();
-            continue;
-        }
-
-        const auto* debug_font = atom::debugger::FontLoader::LoadFromFile(
-            font_path, {.size_pixels = 18.0f,
-                        .glyph_preset = atom::debugger::GlyphPreset::ChineseFull,
-                        .set_as_default = true});
-        if (!debug_font)
-            LOG_WARNING(atom::log::debugger::ImGui, "CJK font loaded for Renderer2D, but not for the ImGui debugger");
-        LOG_INFO(atom::log::core::Screen, "Music card loaded interface font: " + std::string{font_path});
-        return true;
-    }
-    LOG_WARNING(atom::log::core::Screen, "No suitable CJK interface font was loaded; on-card text will be hidden");
-    return false;
+auto MusicCardScreen::SetInterfaceFontPath(std::filesystem::path path) -> void {
+    interface_font_path_ = std::move(path);
 }
 
 auto MusicCardScreen::GetCornerName() const -> std::string_view {
@@ -437,15 +397,25 @@ auto MusicCardScreen::Render(atom::render::IRenderDevice& device) -> void {
         }
         return;
     }
-    if (!interface_font_attempted_ && !interface_font_data_.empty()) {
+    if (!interface_font_attempted_) {
         interface_font_attempted_ = true;
-        interface_font_ = renderer_.LoadFontFromMemory(interface_font_data_);
+        if (!interface_font_path_.empty()) {
+            interface_font_ = renderer_.LoadFontFromFile(interface_font_path_);
+            if (interface_font_) {
+                const auto* debug_font = atom::debugger::FontLoader::LoadFromFile(
+                    atom::PathToUtf8(interface_font_path_),
+                    {.size_pixels = 18.0f,
+                     .glyph_preset = atom::debugger::GlyphPreset::ChineseFull,
+                     .set_as_default = true});
+                if (!debug_font)
+                    LOG_WARNING(atom::log::debugger::ImGui,
+                                "Music card font loaded for Renderer2D, but not for the ImGui debugger");
+            }
+        } else {
+            interface_font_ = renderer_.LoadFallbackFont();
+        }
         if (!interface_font_)
-            LOG_ERROR(atom::log::core::Screen, "Music card: Renderer2D rejected the selected interface font");
-        // Renderer2D copies the face into its own Font (about 20 MB for
-        // msyh.ttc), so this screen's copy is dead weight from here on.
-        interface_font_data_.clear();
-        interface_font_data_.shrink_to_fit();
+            LOG_WARNING(atom::log::core::Screen, "Music card: no interface font; on-card text will be hidden");
     }
     EnsureBackgroundTexture();
     // Finalize any in-flight async texture decode (materialize on the render

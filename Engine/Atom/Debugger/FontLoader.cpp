@@ -5,9 +5,13 @@
 
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include <Atom/Core/Log/LogSystem.hpp>
+#include <Atom/Core/Utilities/Font/SystemFont.hpp>
+#include <Atom/Resources/Filesystem/Vfs.hpp>
 
 namespace atom::debugger {
 namespace {
@@ -30,6 +34,22 @@ auto ApplyDefaultFont(ImGuiIO& io, ImFont* font, const bool set_as_default) -> I
         io.FontDefault = font;
     }
     return font;
+}
+
+auto ReadFontViaVfs(const fs::AssetPath& path) -> std::vector<std::byte> {
+    std::unique_ptr<fs::IFile> file;
+    const auto opened = fs::Vfs::GetInstance().OpenRead(path, file);
+    if (opened != fs::Result::Success) {
+        LOG_ERROR(atom::log::debugger::ImGui, fs::ToError(opened, "OpenRead", path.String()).Message());
+        return {};
+    }
+    std::vector<std::byte> bytes;
+    const auto read = fs::ReadAll(*file, bytes);
+    if (read != fs::Result::Success) {
+        LOG_ERROR(atom::log::debugger::ImGui, fs::ToError(read, "ReadAll", path.String()).Message());
+        return {};
+    }
+    return bytes;
 }
 } // namespace
 
@@ -57,6 +77,34 @@ auto FontLoader::LoadFromFile(const std::string_view path, const FontLoadOptions
                                     ", glyphs=" + std::string{PresetName(options.glyph_preset)} +
                                     ", default=" + (options.set_as_default ? "true" : "false") + ")");
     return ApplyDefaultFont(io, font, options.set_as_default);
+}
+
+auto FontLoader::LoadFallback(const FontLoadOptions& options) -> ImFont* {
+    if (ImGui::GetCurrentContext() == nullptr) {
+        LOG_ERROR(atom::log::debugger::ImGui,
+                  "Cannot load the fallback font before the debugger ImGui context is initialized");
+        return nullptr;
+    }
+
+    auto bytes = atom::platform::SystemFont::LoadEnglishFallback();
+    if (!bytes.empty()) {
+        LOG_INFO(atom::log::debugger::ImGui, "Debugger using the engine's English system fallback font");
+        return LoadFromMemory(bytes, options);
+    }
+
+    LOG_WARNING(atom::log::debugger::ImGui,
+                "No English system fallback font found; using ImGui's embedded default font");
+    auto& io = ImGui::GetIO();
+    auto* font = io.Fonts->AddFontDefault();
+    return ApplyDefaultFont(io, font, options.set_as_default);
+}
+
+auto FontLoader::LoadFromVfs(const fs::AssetPath& path, const FontLoadOptions& options) -> ImFont* {
+    const auto bytes = ReadFontViaVfs(path);
+    if (bytes.empty())
+        return nullptr;
+    LOG_INFO(atom::log::debugger::ImGui, "Loading debugger font URI: " + std::string{path.String()});
+    return LoadFromMemory(bytes, options);
 }
 
 auto FontLoader::LoadFromMemory(const std::span<const std::byte> font_data, const FontLoadOptions& options)

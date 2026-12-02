@@ -118,6 +118,7 @@ target_link_libraries(Atom_Backend_Extension PUBLIC Atom_Backend_Contracts)
 add_library(Atom_Backend_SDL3_Audio ${ATOM_ENGINE_LIBRARY_TYPE}
     Engine/Atom/Backend/SDL3/Audio/SDL3AudioBackend.cpp
     Engine/Atom/Backend/SDL3/Audio/SDL3AudioBackend.hpp
+    Engine/Atom/Backend/SDL3/Audio/SDL3AudioMix.hpp
     Engine/Atom/Backend/SDL3/Audio/SDL3SFXSource.cpp
     Engine/Atom/Backend/SDL3/Audio/SDL3SFXSource.hpp
     Engine/Atom/Backend/SDL3/Audio/SDL3MusicSource.cpp

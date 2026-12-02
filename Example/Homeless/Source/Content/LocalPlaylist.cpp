@@ -1,6 +1,7 @@
 #include "LocalPlaylist.hpp"
 
-#include <algorithm>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 
 #include <Atom/Resources/Media/Audio/Resources/AudioDecoderRegistry.hpp>
@@ -14,39 +15,57 @@ namespace homeless {
 
 namespace {
 
-const std::string player_id = "phone";
+constexpr std::string player_id = "phone";
 
 auto DiscoverTracks(const std::filesystem::path& directory) -> std::vector<LocalTrack> {
+    auto& vfs = atom::fs::Vfs::GetInstance();
+    auto& decoders = atom::audio::GetAudioDecoders();
+    std::vector<LocalTrack> result;
+    std::unordered_set<std::string> filenames;
+
+    const auto append_tracks = [&](const std::string_view uri) {
+        const auto path = atom::fs::AssetPath::Parse(uri);
+        if (!path)
+            return;
+
+        std::vector<atom::fs::DirectoryEntry> entries;
+        const auto listed = vfs.List(*path, entries);
+        if (listed != atom::fs::Result::Success) {
+            if (listed != atom::fs::Result::NotFound)
+                LOG_WARNING(atom::log::audio::Music, atom::fs::ToError(listed, "List Homeless music", uri).Message());
+            return;
+        }
+
+        const auto prefix = std::string{uri} + (path->IsRoot() ? "" : "/");
+        const auto initial_count = result.size();
+        for (const auto& entry : entries) {
+            if (entry.info.type != atom::fs::EntryType::File)
+                continue;
+            const auto name = atom::PathFromUtf8(entry.name);
+            const auto extension = atom::PathToUtf8(name.extension());
+            if (extension.empty() || !decoders.Contains(extension) || !filenames.insert(entry.name).second)
+                continue;
+
+            LocalTrack track{.uri = prefix + entry.name, .title = atom::PathToUtf8(name.stem())};
+            if (const auto separator = track.title.find(" - "); separator != std::string::npos) {
+                track.artist = track.title.substr(0, separator);
+                track.title.erase(0, separator + 3);
+            }
+            result.push_back(std::move(track));
+        }
+        LOG_INFO(atom::log::audio::Music, "Homeless music " + std::string{uri} + ": " +
+                     std::to_string(result.size() - initial_count) + " playable file(s)");
+    };
+
+    append_tracks("res://Music");
+
     std::error_code ec;
     std::filesystem::create_directories(directory, ec);
-    if (ec || atom::fs::Vfs::GetInstance().MountNative("localmusic", 200, atom::PathToUtf8(directory)) !=
-                  atom::fs::Result::Success) {
+    if (ec || vfs.MountNative("localmusic", 200, atom::PathToUtf8(directory)) != atom::fs::Result::Success) {
         LOG_WARNING(atom::log::audio::Music, "Cannot open the Homeless Music folder");
-        return {};
+    } else {
+        append_tracks("localmusic://");
     }
-
-    std::vector<LocalTrack> result;
-    auto& decoders = atom::audio::GetAudioDecoders();
-    std::filesystem::directory_iterator entry(directory, ec);
-    for (const auto end = std::filesystem::directory_iterator{}; !ec && entry != end; entry.increment(ec)) {
-        std::error_code status_error;
-        if (!entry->is_regular_file(status_error))
-            continue;
-        const auto extension = atom::PathToUtf8(entry->path().extension());
-        if (extension.empty() || !decoders.Contains(extension))
-            continue;
-        LocalTrack track{.uri = "localmusic://" + atom::PathToUtf8(entry->path().filename()),
-                         .title = atom::PathToUtf8(entry->path().stem())};
-        if (const auto separator = track.title.find(" - "); separator != std::string::npos) {
-            track.artist = track.title.substr(0, separator);
-            track.title.erase(0, separator + 3);
-        }
-        result.push_back(std::move(track));
-    }
-    if (ec)
-        LOG_WARNING(atom::log::audio::Music, "Could not finish scanning the Homeless Music folder: " + ec.message());
-    std::ranges::sort(result, {}, &LocalTrack::uri);
-    LOG_INFO(atom::log::audio::Music, "Homeless Music folder: " + std::to_string(result.size()) + " playable file(s)");
     return result;
 }
 
@@ -59,7 +78,7 @@ LocalPlaylist::~LocalPlaylist() {
 
 auto LocalPlaylist::Scan(const std::filesystem::path& directory) -> void {
     scan_job_ = atom::job::JobSystem::GetInstance().Schedule(
-        "Homeless: scan Music folder", [this, directory] { scanned_ = DiscoverTracks(directory); });
+        "Homeless: scan music", [this, directory] { scanned_ = DiscoverTracks(directory); });
 }
 
 auto LocalPlaylist::Selected() const -> const LocalTrack* {

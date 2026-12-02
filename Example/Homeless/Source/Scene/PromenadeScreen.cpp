@@ -26,11 +26,10 @@ constexpr auto nearest = atom::render::Filter2D::Nearest;
 
 } // namespace
 
-PromenadeScreen::PromenadeScreen(std::unique_ptr<atom::ecs::EntityWorld> world, unsigned frame_limit,
-                                 bool& render_failed, atom::random::Rng scene_rng)
+PromenadeScreen::PromenadeScreen(std::unique_ptr<atom::ecs::EntityWorld> world, bool& render_failed, atom::random::Rng scene_rng)
     : world_(std::move(world)), textures_(cache_, atom::fs::Vfs::GetInstance()),
       traffic_(*world_, scene_audio_, scene_rng), pedestrians_(*world_, scene_rng.Fork(2)),
-      walker_rng_(scene_rng.Fork(1)), frames_remaining_(frame_limit), render_failed_(render_failed) {
+      walker_rng_(scene_rng.Fork(1)), render_failed_(render_failed) {
     mixer_.SetMusicVolume(70.0f);
 }
 
@@ -139,7 +138,7 @@ auto PromenadeScreen::Render(atom::render::IRenderDevice& device) -> void {
     auto& background = area_ == Area::Street ? *street_ : *waterfront_;
     renderer_.DrawTexture(background, visible, white, &visible, false, false, nearest);
     if (area_ == Area::Waterfront)
-        DrawWater(camera_left, camera_left + view_width);
+        water_.Draw(renderer_, background, {0, 0, world_width_, scene_height}, visible, weather_time_);
     traffic_.DrawRoadDetails(renderer_, camera_left, camera_left + view_width, interpolation_);
 
     for (const auto& draw : world_renderer_.Collect(*world_, view, nullptr, &snow_, interpolation_, true)) {

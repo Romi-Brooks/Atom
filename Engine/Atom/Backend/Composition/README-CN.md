@@ -15,6 +15,44 @@ Playback : PCM → Source/Stream → Audio Device（BackendRegistry 按 ID 查�
 
 解码器与播放后端相互独立：WAV/MP3 解码器可以搭配任何播放后端使用，新增格式只需注册一个 `IAudioDecoder`，无需改动播放链路。
 
+## 一个设备，多个解码器（`sdl3` 后端）
+
+`sdl3` 后端不再"一个 source 开一个设备流"，而是：
+
+```text
+decoder/thread ──► Source 的 SDL_AudioStream（纯格式转换：源格式 → mix 格式）
+                                   │
+                                   ▼  （音频线程拉取）
+                     Backend 唯一的 SDL_AudioStream（设备流）
+                                   │
+                                   ▼
+                         default playback device（整进程一个）
+```
+
+- `SDL3AudioBackend` 在**第一次 Play** 时打开唯一一条设备流，之后一直存活到后端销毁；停止播放只销毁该 source 的转换流，不碰音频驱动；
+- 每个 source 只持有一条**转换流**（`SDL_CreateAudioStream(源spec, MixSpec())`），由解码线程/回调写入、由后端混音回调读取；
+- 混音回调把每条 source 的 F32 立体声块相加、钳制到 `[-1, 1]` 后写入设备流（`SDL3AudioMix.hpp` 的 `SDL3MixSource::Mix()`）；
+- `AttachSource()` / `DetachSource()` 管理混音列表：`DetachSource()` 会等待正在进行的混音回调离开该 source，调用方之后才能销毁转换流；
+- 默认设备切换（蓝牙 ↔ 扬声器、44.1 kHz ↔ 48 kHz）由 SDL 迁移**这一条**设备流完成，转换流继续用原 mix 格式工作，不再出现"每个 source 各自迁移"的窗口。
+
+### 设备热插拔（监听 + 自愈）
+
+后端通过 `SDL_AddEventWatch` 观察 `SDL_EVENT_AUDIO_DEVICE_ADDED / REMOVED / FORMAT_CHANGED`。事件过滤器只做一件事：记录事件类型并唤醒服务线程（`AudioDevice` 线程）——真正的设备操作绝不在 `SDL_PumpEvents` 里执行。
+
+服务线程按下面的规则处理：
+
+- **播放设备被移除**：关闭并重建输出流（落到当前默认设备）；SDL 自己也会迁移默认流，但主动重建是唯一能保证不再保留僵尸设备、且在迁移失败后自愈的方式；
+- **没有默认播放设备**：关闭输出流、记一条 WARNING 并每秒重试；设备回来时若仍有 source 在播放就自动重开并恢复；
+- **格式变化**：仅在设备采样率与 mix 总线不同时记一条 INFO（说明输出端开始转换），不做重建；
+- **录音设备 / 无关设备**：忽略；
+- 设备只在"有播放需求"时才打开（启动时 SDL 会为每个设备发一次 ADDED，不会让静音游戏白白开设备）。
+
+### 空闲暂停
+
+混音回调发布"当前有多少 source 处于 Playing"和"上次真正播放的时间"；服务线程发现**连续 5 秒没有 source 在播放**就 `SDL_PauseAudioStreamDevice()` 暂停设备流（日志一条 INFO），下一次任何 source `Play()` 时由 `WakeForPlayback()` 自动恢复。这样静音的游戏不会一直以静音块喂着音频驱动，而恢复延迟只有几毫秒。
+
+自定义后端可以继续使用任意模型（SDL_mixer、OpenAL……），但应遵循同一条原则：**设备数量与同时播放的 voice 数量解耦**。
+
 ## 注册自定义播放后端
 
 ```cpp

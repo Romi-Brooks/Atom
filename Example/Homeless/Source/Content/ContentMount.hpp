@@ -5,7 +5,8 @@
 
 namespace homeless {
 
-auto MountContent(const std::filesystem::path& directory, bool packaged) -> bool;
+auto MountMenuContent(const std::filesystem::path& directory) -> bool;
+auto MountGameContent(const std::filesystem::path& directory) -> bool;
 
 } // namespace homeless
 

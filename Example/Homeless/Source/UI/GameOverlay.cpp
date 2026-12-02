@@ -50,7 +50,7 @@ auto GameOverlay::Label(atom::render::Font& font, std::string_view text, float x
 }
 
 auto GameOverlay::Text(std::string_view text, float x, float y, float size) -> void {
-    Label(*font_, text, x, y, size, cream);
+    Label(chinese_font_ ? *chinese_font_ : *font_, text, x, y, size, cream);
 }
 
 auto GameOverlay::DrawInteractionPrompt(InteractionPrompt prompt) -> void {

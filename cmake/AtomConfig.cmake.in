@@ -5,6 +5,20 @@ set_and_check(Atom_INCLUDE_DIR "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
 set_and_check(Atom_LIBRARY_DIR "@PACKAGE_CMAKE_INSTALL_LIBDIR@")
 set_and_check(Atom_SHADER_DIR "@PACKAGE_atom_sdk_shader_dir@")
 include("${CMAKE_CURRENT_LIST_DIR}/AtomTargets.cmake")
+
+# atom_application() attaches an executable icon as a Win32 resource, which
+# needs the RC language. Enable it here, at file scope, so the function-based
+# helper can rely on it (see the comment in AtomHelpers.cmake); without a
+# resource compiler the icon argument fails with an explicit error instead of
+# breaking the whole configure.
+if(WIN32 AND NOT CMAKE_RC_COMPILER_LOADED)
+    include(CheckLanguage)
+    check_language(RC)
+    if(CMAKE_RC_COMPILER)
+        enable_language(RC)
+    endif()
+endif()
+
 include("${CMAKE_CURRENT_LIST_DIR}/AtomHelpers.cmake")
 
 if(Atom_SHARED)

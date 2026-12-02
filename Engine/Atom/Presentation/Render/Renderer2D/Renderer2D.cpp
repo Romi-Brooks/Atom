@@ -19,8 +19,11 @@
 #include <Atom/Backend/Contracts/Numeric/NumericContract.hpp>
 #include <Atom/Backend/Contracts/Render/IRenderDevice.hpp>
 #include <Atom/Core/Log/LogSystem.hpp>
+#include <Atom/Core/Utilities/Font/SystemFont.hpp>
+#include <Atom/Core/Utilities/Utf8/Utf8.hpp>
 #include <Atom/Presentation/Render/Text/Font.hpp>
 #include <Atom/Presentation/Render/Core/RenderGraph.hpp>
+#include <Atom/Resources/Filesystem/Vfs.hpp>
 
 namespace atom::render {
 namespace {
@@ -274,9 +277,6 @@ auto Renderer2D::Initialize(IRenderDevice& device, const std::filesystem::path& 
         Shutdown();
         return false;
     }
-    // Same descriptor as the glyph atlas sampler, but a separate object: one exists for
-    // text quality, the other is a caller choice, and sharing them would make a future
-    // glyph-sampler change silently change how pixel-art sprites look.
     nearest_sampler_ = context_->CreateSampler2D(
         {Filter2D::Nearest, Filter2D::Nearest, AddressMode2D::ClampToEdge, AddressMode2D::ClampToEdge});
     if (nearest_sampler_ == render::invalid_sampler_2d) {
@@ -285,7 +285,7 @@ auto Renderer2D::Initialize(IRenderDevice& device, const std::filesystem::path& 
         return false;
     }
     glyph_sampler_ = context_->CreateSampler2D(
-        {Filter2D::Nearest, Filter2D::Nearest, AddressMode2D::ClampToEdge, AddressMode2D::ClampToEdge});
+        {Filter2D::Linear, Filter2D::Linear, AddressMode2D::ClampToEdge, AddressMode2D::ClampToEdge});
     if (glyph_sampler_ == render::invalid_sampler_2d) {
         LOG_ERROR(atom::log::render::Renderer2D, "Renderer2D failed to create its glyph atlas sampler");
         Shutdown();
@@ -790,6 +790,79 @@ auto Renderer2D::LoadFontFromMemory(std::span<const std::byte> font_data) -> Fon
     LOG_INFO(atom::log::render::Renderer2D,
              "Renderer2D loaded font data (bytes=" + std::to_string(font_data.size()) + ")");
     return result;
+}
+
+auto Renderer2D::LoadFallbackFont() -> Font* {
+    const auto path = atom::platform::SystemFont::FindEnglishFallback();
+    if (path.empty()) {
+        LOG_WARNING(atom::log::render::Renderer2D,
+                    "Renderer2D found no English system fallback font; load a custom font for text");
+        return nullptr;
+    }
+    const auto bytes = atom::platform::SystemFont::LoadEnglishFallback();
+    if (bytes.empty()) {
+        LOG_WARNING(atom::log::render::Renderer2D,
+                    "Renderer2D could not read the English system fallback font: " + atom::PathToUtf8(path));
+        return nullptr;
+    }
+    LOG_INFO(atom::log::render::Renderer2D, "Renderer2D fallback font: " + atom::PathToUtf8(path));
+    return LoadFontFromMemory(bytes);
+}
+
+auto Renderer2D::LoadFont(const fs::AssetPath& path) -> Font* {
+    std::unique_ptr<fs::IFile> file;
+    const auto opened = fs::Vfs::GetInstance().OpenRead(path, file);
+    if (opened != fs::Result::Success) {
+        LOG_ERROR(atom::log::render::Renderer2D, fs::ToError(opened, "OpenRead", path.String()).Message());
+        return nullptr;
+    }
+    std::vector<std::byte> bytes;
+    const auto read = fs::ReadAll(*file, bytes);
+    if (read != fs::Result::Success) {
+        LOG_ERROR(atom::log::render::Renderer2D, fs::ToError(read, "ReadAll", path.String()).Message());
+        return nullptr;
+    }
+    LOG_INFO(atom::log::render::Renderer2D, "Renderer2D loading font URI: " + std::string{path.String()});
+    return LoadFontFromMemory(bytes);
+}
+
+auto Renderer2D::LoadFontFromFile(const std::filesystem::path& path) -> Font* {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error) || error) {
+        LOG_ERROR(atom::log::render::Renderer2D, "Renderer2D font file not found: " + atom::PathToUtf8(path));
+        return nullptr;
+    }
+    const auto root = path.has_parent_path() ? path.parent_path() : std::filesystem::current_path(error);
+    if (error) {
+        LOG_ERROR(atom::log::render::Renderer2D, "Renderer2D could not resolve the font directory: " +
+                                                    atom::PathToUtf8(path));
+        return nullptr;
+    }
+    std::unique_ptr<fs::NativeFileSystem> backend;
+    if (fs::NativeFileSystem::Create("font", atom::PathToUtf8(root), backend) != fs::Result::Success || !backend) {
+        LOG_ERROR(atom::log::render::Renderer2D, "Renderer2D could not open the font directory: " +
+                                                    atom::PathToUtf8(root));
+        return nullptr;
+    }
+    const auto uri = fs::AssetPath::Parse("font://" + atom::PathToUtf8(path.filename()));
+    if (!uri) {
+        LOG_ERROR(atom::log::render::Renderer2D, uri.error().Message());
+        return nullptr;
+    }
+    std::unique_ptr<fs::IFile> file;
+    const auto opened = backend->OpenRead(*uri, file);
+    if (opened != fs::Result::Success) {
+        LOG_ERROR(atom::log::render::Renderer2D, fs::ToError(opened, "OpenRead", uri->String()).Message());
+        return nullptr;
+    }
+    std::vector<std::byte> bytes;
+    const auto read = fs::ReadAll(*file, bytes);
+    if (read != fs::Result::Success) {
+        LOG_ERROR(atom::log::render::Renderer2D, fs::ToError(read, "ReadAll", uri->String()).Message());
+        return nullptr;
+    }
+    LOG_INFO(atom::log::render::Renderer2D, "Renderer2D loading font file: " + atom::PathToUtf8(path));
+    return LoadFontFromMemory(bytes);
 }
 
 auto Renderer2D::DestroyFont(Font* font) -> void {

@@ -52,8 +52,11 @@ atlas LRU）已经隐含了这个依赖，这里把它显式化为 W0。
   TextRenderer 的 draw packet 按 format 选材质（位图 → alpha blend；
   SDF/MSDF → screen-space px-range 距离场 shader）。这样未来加 SDF 是
   "新增一个 provider + 一种 atlas + 一个 shader"，而不是把 atlas key 迁移第二次。
-- **修订 2（原则写死）**：fallback 字体自带打包（如 Noto Sans + Noto CJK），
-  不依赖 fontconfig/CoreText/DWrite，保证跨平台渲染可复现、golden test 可成立。
+- **修订 2（原则写死）**：引擎的自动 fallback 只覆盖英文——`SystemFont` 在宿主上找
+  一个拉丁字体（`Atom_SystemFont`），不保证存在；CJK 等本地化字体由应用随包提供
+  （custom，VFS/APKG）。引擎不按语言搜索系统字体（不依赖 fontconfig/CoreText/DWrite
+  的 CJK 发现），保证跨平台渲染可复现、golden test 可成立。角色/脚本 fallback 链属于
+  后续 provider 能力，仍只消费应用显式注册的字体。
 - 同时冻结 layout cache 的 key 与失效条件（文本、宽度、字体、DPI、feature、locale）。
 
 ## W2 · CPU 装箱与异步化（消 RENDER-012 + RENDER-010）
@@ -83,8 +86,13 @@ atlas LRU）已经隐含了这个依赖，这里把它显式化为 W0。
 
 ## W4 · atlas key 升级 + fallback（唯一破坏性内部改动，一次到位）
 
+> 备注（2026-12）：引擎只提供英文 `SystemFont` fallback + 应用显式 custom
+> （`Renderer2D::LoadFont` / `LoadFontFromFile` / `LoadFontFromMemory`）。
+> `FontRole`/多字体 fallback 链暂缓：它不解决“字体从哪来”，在应用仍需自备字体时
+> 收益有限；等出现真实的多脚本混排需求，再基于 `FontProvider` 的 family 注册完成 W4。
+
 - key：`(FontInstanceId, glyph_id, raster_px, raster_format, render_mode)`；
-- 打包字体 fallback 链（主字体缺字 → 后备字体）；
+- 字体 fallback 链（主字体缺字 → 应用注册的后备字体；不做系统 CJK 搜索）；
 - atlas LRU + 显存字节预算（依赖 W0 延迟释放协议）；
 - 彩色 emoji/COLR 的 `ColorBitmap` 槽位已预留（`EnsureGlyph` 现有 page 即 RGBA，
   已处理 `FT_PIXEL_MODE_BGRA`）。
