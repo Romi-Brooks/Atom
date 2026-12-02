@@ -158,6 +158,7 @@ class ATOM_BACKENDS_API SDLGPUDevice final : public render::IRenderDevice, publi
                 uint32_t vertex_capacity = 0;
                 uint32_t index_capacity = 0;
                 SDL_GPUTexture* postprocess_texture = nullptr;
+                SDL_GPUTexture* blur_texture = nullptr;
                 uint32_t postprocess_width = 0;
                 uint32_t postprocess_height = 0;
                 // Geometry upload staging: one slot per in-frame segment.
@@ -176,6 +177,7 @@ class ATOM_BACKENDS_API SDLGPUDevice final : public render::IRenderDevice, publi
         }
 
         auto Release2DResources() -> void;
+        auto CreatePostProcessTexture(uint32_t width, uint32_t height) -> SDL_GPUTexture*;
         auto EnsurePostProcessTarget(uint32_t width, uint32_t height) -> bool;
         auto EncodePostProcess(SDL_GPUTexture* source, uint32_t width, uint32_t height) -> bool;
         // Returns a transfer buffer with >= min_bytes capacity for the current
@@ -183,6 +185,7 @@ class ATOM_BACKENDS_API SDLGPUDevice final : public render::IRenderDevice, publi
         [[nodiscard]] auto AcquireUploadBuffer(uint32_t min_bytes) -> SDL_GPUTransferBuffer*;
 
         SDL_GPUDevice* device_ = nullptr;
+        SDL_GPUSampler* gaussian_sampler_ = nullptr;
         SDL_Window* window_ = nullptr;
         render::Color clear_color_ = render::Color::Black();
         render::RenderBackendInfo info_{};

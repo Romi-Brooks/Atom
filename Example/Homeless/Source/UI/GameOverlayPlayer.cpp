@@ -1,16 +1,16 @@
 #include "GameOverlay.hpp"
+#include "InterfaceFonts.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <numbers>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include <Atom/Core/Concurrency/JobSystem.hpp>
+#include <Atom/Core/Log/LogSystem.hpp>
 #include <Atom/Resources/Media/Audio/Metadata/AudioMetadataReader.hpp>
 #include <Atom/Resources/Media/Image/ImageDecoder.hpp>
 #include <Atom/Core/Utilities/Utf8/Utf8.hpp>
@@ -28,21 +28,8 @@ namespace {
 constexpr auto ink = atom::color::Color{14, 27, 33, 255};
 constexpr auto highlight = atom::color::Color{54, 82, 91, 255};
 constexpr auto cream = atom::color::Color{239, 235, 223, 255};
+constexpr std::string_view no_track_title = "没有播放的歌曲";
 enum class TrackScript { Latin, Chinese, Korean };
-
-auto ReadSystemFont(const char* filename) -> std::vector<char> {
-    const char* directory = std::getenv("WINDIR");
-    const std::filesystem::path root = directory ? directory : "C:/Windows";
-    std::ifstream stream(root / "Fonts" / filename, std::ios::binary | std::ios::ate);
-    const auto size = stream.tellg();
-    if (size <= 0)
-        return {};
-    std::vector<char> bytes(static_cast<std::size_t>(size));
-    stream.seekg(0);
-    if (!stream.read(bytes.data(), static_cast<std::streamsize>(bytes.size())))
-        return {};
-    return bytes;
-}
 
 auto DisplayLine(std::string_view text) -> std::string {
     const auto line = text.substr(0, text.find_first_of("\r\n"));
@@ -105,21 +92,29 @@ auto ReadTrackPresentation(const std::string& uri, std::string title, std::strin
 } // namespace
 
 auto GameOverlay::ReadFonts() -> OverlayFonts {
-    auto latin = ReadSystemFont("segoeui.ttf");
-    if (latin.empty())
-        latin = ReadSystemFont("arial.ttf");
-    return {std::move(latin), ReadSystemFont("msyh.ttc"), ReadSystemFont("malgun.ttf")};
+    // Localized interface font from the menu package. The English bootstrap is
+    // the engine's system fallback, resolved on the render thread in Load().
+    return {ReadChineseInterfaceFont()};
 }
 
 auto GameOverlay::Load(const OverlayFonts& fonts, const std::filesystem::path& music_directory) -> bool {
-    const auto load = [this](const std::vector<char>& bytes) {
-        return bytes.empty() ? nullptr : renderer_.LoadFontFromMemory(std::as_bytes(std::span(bytes)));
+    const auto load = [this](const std::vector<std::byte>& bytes) {
+        return bytes.empty() ? nullptr : renderer_.LoadFontFromMemory(bytes);
     };
-    font_ = load(fonts.latin);
-    if (!font_)
-        return false;
     chinese_font_ = load(fonts.chinese);
-    korean_font_ = load(fonts.korean);
+    if (!chinese_font_) {
+        LOG_ERROR(atom::log::render::Renderer2D,
+                  "Homeless: the packaged interface font is missing (menu://Fonts/MicrosoftYaHei.ttc)");
+        return false;
+    }
+    font_ = renderer_.LoadFallbackFont();
+    if (!font_) {
+        font_ = chinese_font_;
+        LOG_INFO(atom::log::render::Renderer2D,
+                 "Homeless: no usable English system fallback; using the packaged interface font");
+    }
+    title_ = no_track_title;
+    track_font_ = chinese_font_;
     playlist_.Scan(music_directory);
     return true;
 }
@@ -130,7 +125,7 @@ auto GameOverlay::UpdateTrackDisplay() -> void {
     bool text_changed = false;
     if (selected_uri_ != uri) {
         selected_uri_ = uri;
-        title_ = track ? DisplayLine(track->title) : "No track";
+        title_ = track ? DisplayLine(track->title) : std::string{no_track_title};
         artist_ = track ? DisplayLine(track->artist) : "";
         show_cover_ = false;
         cover_angle_ = 0.0f;
@@ -167,9 +162,7 @@ auto GameOverlay::UpdateTrackDisplay() -> void {
     }
     if (text_changed) {
         const auto script = FindTrackScript(atom::Utf8ToWide(title_ + artist_));
-        track_font_ = script == TrackScript::Chinese  ? chinese_font_
-                      : script == TrackScript::Korean ? korean_font_
-                                                      : nullptr;
+        track_font_ = script == TrackScript::Chinese ? chinese_font_ : nullptr;
     }
 }
 

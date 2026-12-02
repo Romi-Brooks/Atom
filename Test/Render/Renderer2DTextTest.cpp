@@ -101,6 +101,8 @@ auto main() -> int {
     const auto* font = renderer.LoadFontFromMemory(bytes);
     ATOM_CHECK(font);
     ATOM_CHECK(renderer.BeginFrame());
+    renderer.DrawTexture(*renderer.GetWhiteTexture(), {0, 0, 18, 18}, atom::render::Color::White(), nullptr, false,
+                         false, atom::render::Filter2D::Nearest);
     renderer.DrawText(*font, "Atom AV", 20.0f, 30.0f, atom::render::Color::White(), 21.0f);
     ATOM_CHECK(renderer.EndFrame());
     ATOM_CHECK(device.RegionUploads() >= 2); // white fallback + first glyph page
@@ -112,15 +114,20 @@ auto main() -> int {
     ATOM_CHECK(saw_complete_glyph_page);
 
     bool saw_glyph_draw = false;
+    bool saw_pixel_art_draw = false;
     for (const auto& item : device.SubmittedItems()) {
-        if (item.texture == 1) // the renderer's white fallback texture
-            continue;
-        saw_glyph_draw = true;
         const auto& sampler = device.Sampler(item.sampler);
-        ATOM_CHECK(sampler.min_filter == atom::render::Filter2D::Nearest);
-        ATOM_CHECK(sampler.mag_filter == atom::render::Filter2D::Nearest);
+        if (item.texture == 1) { // the white texture drawn with the pixel-art sampler
+            saw_pixel_art_draw = true;
+            ATOM_CHECK(sampler.min_filter == atom::render::Filter2D::Nearest);
+            ATOM_CHECK(sampler.mag_filter == atom::render::Filter2D::Nearest);
+            continue;
+        }
+        saw_glyph_draw = true;
+        ATOM_CHECK(sampler.min_filter == atom::render::Filter2D::Linear);
+        ATOM_CHECK(sampler.mag_filter == atom::render::Filter2D::Linear);
     }
-    ATOM_CHECK(saw_glyph_draw);
+    ATOM_CHECK(saw_glyph_draw && saw_pixel_art_draw);
 
     // MeasureText runs the same layout state machine as DrawText, so a
     // non-empty run reports a positive advance, and wrapping at a narrow width

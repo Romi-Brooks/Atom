@@ -5,8 +5,9 @@
  * @file PhysicsBenchmark.cpp
  * @brief Headless, repeatable baseline for deciding whether physics phases merit JobSystem work.
  *
- * Run from a Release build, for example:
- *   Example_Physics_Benchmark --bodies 1024 --steps 600 --spacing 0.85 --jobs
+ * Run from a Release build. Configuration is source-level (see Config below):
+ * edit bodies/warmup/steps/spacing/use_jobs and rebuild. Examples intentionally
+ * expose no command-line options.
  *
  * spacing below the 0.9 m box width produces a contact-heavy scene. A value
  * above 0.9 keeps bodies separated while still exercising broad phase.
@@ -16,10 +17,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
-#include <cstdlib>
 #include <iomanip>
 #include <iostream>
-#include <string_view>
 
 #include <Atom/AtomMain.hpp>
 #include <Atom/Core/Algorithm/Vector/Vec2.hpp>
@@ -45,67 +44,14 @@ struct Config final {
         bool use_jobs = false;
 };
 
-[[nodiscard]] auto ParseSize(const std::string_view text, std::size_t& out) -> bool {
-    char* end = nullptr;
-    const auto value = std::strtoull(text.data(), &end, 10);
-    if (end != text.data() + text.size() || value == 0) {
-        return false;
-    }
-    out = static_cast<std::size_t>(value);
-    return true;
-}
-
-[[nodiscard]] auto ParseFloat(const std::string_view text, float& out) -> bool {
-    char* end = nullptr;
-    const auto value = std::strtof(text.data(), &end);
-    if (end != text.data() + text.size() || !std::isfinite(value) || value <= 0.0f) {
-        return false;
-    }
-    out = value;
-    return true;
-}
-
-[[nodiscard]] auto ParseArgs(const int argc, char** argv, Config& config) -> bool {
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view arg{argv[i]};
-        if (arg == "--bodies" && i + 1 < argc) {
-            if (!ParseSize(argv[++i], config.bodies)) {
-                return false;
-            }
-        } else if (arg == "--warmup" && i + 1 < argc) {
-            if (!ParseSize(argv[++i], config.warmup_steps)) {
-                return false;
-            }
-        } else if (arg == "--steps" && i + 1 < argc) {
-            if (!ParseSize(argv[++i], config.measured_steps)) {
-                return false;
-            }
-        } else if (arg == "--spacing" && i + 1 < argc) {
-            if (!ParseFloat(argv[++i], config.spacing)) {
-                return false;
-            }
-        } else if (arg == "--jobs") {
-            config.use_jobs = true;
-        } else {
-            return false;
-        }
-    }
-    return true;
-}
-
-auto PrintUsage() -> void {
-    std::cerr
-        << "Usage: Example_Physics_Benchmark [--bodies N] [--warmup N] [--steps N] [--spacing meters] [--jobs]\n";
-}
-
 } // namespace
 
 auto atom::platform::ApplicationMain(int argc, char** argv) -> int {
+    (void)argc;
+    (void)argv;
+    // Source-level configuration. Edit these values and rebuild; examples do
+    // not expose command-line options.
     Config config{};
-    if (!ParseArgs(argc, argv, config)) {
-        PrintUsage();
-        return 2;
-    }
 
     InternalPhysicsBackend backend{};
     auto world = backend.CreateWorld();

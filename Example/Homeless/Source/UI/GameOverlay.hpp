@@ -1,6 +1,7 @@
 #ifndef ATOM_HOMELESS_GAMEOVERLAY_HPP
 #define ATOM_HOMELESS_GAMEOVERLAY_HPP
 
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -20,9 +21,7 @@ namespace homeless {
 struct TrackPresentation;
 
 struct OverlayFonts {
-        std::vector<char> latin;
-        std::vector<char> chinese;
-        std::vector<char> korean;
+        std::vector<std::byte> chinese;
 };
 
 struct InteractionPrompt {
@@ -87,14 +86,13 @@ class GameOverlay final {
         LocalPlaylist playlist_;
         atom::render::Font* font_ = nullptr;
         atom::render::Font* chinese_font_ = nullptr;
-        atom::render::Font* korean_font_ = nullptr;
         atom::render::Font* track_font_ = nullptr;
         atom::render::Renderer2D::Texture* cover_ = nullptr;
         std::shared_ptr<TrackPresentation> prepared_track_{};
         atom::job::JobHandle prepare_track_job_{};
         std::string selected_uri_{};
         std::string artwork_uri_{};
-        std::string title_ = "No track";
+        std::string title_;
         std::string artist_{};
         atom::algo::Vec2 ui_size_{};
         atom::algo::Vec2 mouse_{};

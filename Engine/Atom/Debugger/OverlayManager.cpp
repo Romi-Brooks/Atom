@@ -7,6 +7,7 @@
 #include <Atom/Backend/Extension/DebugImGuiBackendRegistry.hpp>
 #include <Atom/Backend/SDLGPU/Debug/SDLGPUImGuiBackend.hpp>
 #include <Atom/Debugger/DebuggerConfig.hpp>
+#include <Atom/Debugger/FontLoader.hpp>
 #include <Atom/Input/InputSystem.hpp>
 #include <Atom/Core/Log/LogSystem.hpp>
 #include <Atom/Runtime/Application.hpp>
@@ -23,7 +24,6 @@ auto OverlayManager::GetInstance(RenderWindow& window) -> OverlayManager& {
 
 OverlayManager::~OverlayManager() {
     event_connection_.reset();
-    update_connection_.reset();
     overlay_connection_.reset();
     shutdown_connection_.reset();
     ShutdownBackend();
@@ -57,32 +57,43 @@ auto OverlayManager::EnsureInitialized() -> bool {
         return false;
     }
 
+    // The debug overlay always needs readable text. This is the engine's
+    // English-only fallback; applications that want localized debug text load
+    // a custom font through FontLoader::LoadFromFile/LoadFromVfs/LoadFromMemory.
+    (void)FontLoader::LoadFallback({.size_pixels = 16.0f, .set_as_default = true});
+
     auto& application = runtime::Application::GetInstance();
     event_connection_ = std::make_unique<runtime::RuntimeConnection>(
         application.AddEventObserver([this](window::IEvent& event) {
             if (backend_)
                 backend_->ProcessEvent(event);
         }));
-    update_connection_ = std::make_unique<runtime::RuntimeConnection>(application.AddUpdateObserver([this](float) {
-        if (backend_)
-            backend_->NewFrame();
-    }));
     overlay_connection_ = std::make_unique<runtime::RuntimeConnection>(application.AddOverlayObserver([this] {
+        if (!backend_)
+            return;
+        // ImGui requires NewFrame() and Render() to be paired inside one frame
+        // of the *device*, not of the update phase. BeginFrame() can fail
+        // (minimized window with no swapchain texture, a lost/recreated
+        // swapchain, a resize) and the runtime then skips this observer
+        // entirely. Opening the ImGui frame earlier, in an Update observer,
+        // left it open across that skipped render, so the next NewFrame()
+        // tripped "Forgot to call Render() or EndFrame() at the end of the
+        // previous frame?" (imgui.cpp, ErrorCheckNewFrameSanityChecks). Pairing
+        // both calls here makes a frame that never reaches the overlay cost
+        // nothing instead of corrupting the next one.
+        backend_->NewFrame();
         for (const auto& panel : panels_) {
             if (panel.callback)
                 panel.callback();
         }
-        if (backend_) {
-            // The debug overlay is a *partial* consumer of the engine's UI-capture
-            // contract (see InputSystem): it claims the mouse and says nothing
-            // about the keyboard or text input. Both halves matter - the narrow
-            // entry point keeps the two layers' claims independent, and the
-            // three-state claim is what lets it say "no opinion" instead of the
-            // `false` that used to erase the game's chat claim every frame.
-            atom::input::InputSystem::GetInstance().SetOverlayMouseCapture(backend_->WantsMouse());
-            backend_->Render();
-        }
-
+        // The debug overlay is a *partial* consumer of the engine's UI-capture
+        // contract (see InputSystem): it claims the mouse and says nothing
+        // about the keyboard or text input. Both halves matter - the narrow
+        // entry point keeps the two layers' claims independent, and the
+        // three-state claim is what lets it say "no opinion" instead of the
+        // `false` that used to erase the game's chat claim every frame.
+        atom::input::InputSystem::GetInstance().SetOverlayMouseCapture(backend_->WantsMouse());
+        backend_->Render();
     }));
     shutdown_connection_ = std::make_unique<runtime::RuntimeConnection>(application.AddShutdownObserver([this] {
         ShutdownBackend();

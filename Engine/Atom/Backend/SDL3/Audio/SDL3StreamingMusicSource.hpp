@@ -14,10 +14,13 @@
 
 #include <Atom/Backend/Contracts/Audio/AudioSourceRegistry.hpp>
 #include <Atom/Backend/Contracts/Audio/IAudioDecoder.hpp>
+#include <Atom/Backend/SDL3/Audio/SDL3AudioMix.hpp>
 
 #include <Atom/Build/BackendsExport.hpp>
 
 namespace atom::backend::sdl3 {
+
+class SDL3AudioBackend;
 
 /// Streaming music source that decodes audio on-the-fly via atom::audio::IAudioDecoder.
 ///
@@ -28,11 +31,13 @@ namespace atom::backend::sdl3 {
 /// Ring buffer: circular buffer with separate read/write cursors, allocated on
 /// the first playback (a source may be created for a track that is never
 /// played, and must not reserve its buffer in that case).
-/// The decode thread fills the buffer from the decoder and a separate push
-/// path drains it into the SDL audio stream.
-class ATOM_BACKENDS_API SDL3StreamingMusicSource final : public atom::audio::BackendOwnedSource {
+/// The decode thread fills the buffer, pushes it into this source's converter
+/// stream, and the backend's single mix callback pulls it on the audio thread.
+/// No audio device is opened per source.
+class ATOM_BACKENDS_API SDL3StreamingMusicSource final : public atom::audio::BackendOwnedSource, public SDL3MixSource {
     public:
-        SDL3StreamingMusicSource(std::unique_ptr<atom::audio::IAudioDecoder> decoder, const SDL_AudioSpec& spec);
+        SDL3StreamingMusicSource(std::unique_ptr<atom::audio::IAudioDecoder> decoder, const SDL_AudioSpec& spec,
+                                 SDL3AudioBackend& backend);
         ~SDL3StreamingMusicSource() override;
 
         auto Play() -> void override;
@@ -47,6 +52,11 @@ class ATOM_BACKENDS_API SDL3StreamingMusicSource final : public atom::audio::Bac
         [[nodiscard]] auto GetPlayingOffset() const -> float override;
         [[nodiscard]] auto IsSeekable() const -> bool override;
         [[nodiscard]] auto IsFinished() const -> bool override;
+
+        // SDL3MixSource: adds this source's converted block into the mix bus.
+        // Runs on the audio thread.
+        auto Mix(float* dst, float* temp, int frames) -> void override;
+        [[nodiscard]] auto IsPlaying() const -> bool override;
 
     protected:
         auto ReleaseBackendHandles() -> void override;
@@ -72,6 +82,7 @@ class ATOM_BACKENDS_API SDL3StreamingMusicSource final : public atom::audio::Bac
         SDL_AudioStream* stream_ = nullptr;
         SDL_AudioSpec spec_{};
         std::unique_ptr<atom::audio::IAudioDecoder> decoder_;
+        SDL3AudioBackend* backend_ = nullptr;
 
         // Ring buffer: indices increase monotonically; array access uses % capacity.
         std::vector<uint8_t> ring_buffer_;

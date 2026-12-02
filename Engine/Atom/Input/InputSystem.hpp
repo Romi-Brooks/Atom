@@ -70,10 +70,10 @@ struct IEvent;
 namespace atom::input {
 
 // Per-key/per-button frame state.
-//   Up      - not pressed (and was not pressed this frame)
-//   Pressed - pressed this frame (edge)
-//   Held    - pressed now and also previously (held)
-//   Released- released this frame (edge)
+//   Up       - not pressed (and was not pressed this frame)
+//   Pressed  - pressed this frame (edge)
+//   Held     - pressed now and also previously (held)
+//   Released - released this frame (edge)
 enum class KeyState : std::uint8_t { Up, Pressed, Held, Released };
 
 // What a UI layer says about one input channel when it reports.

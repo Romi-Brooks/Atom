@@ -17,6 +17,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -92,7 +93,10 @@ class MusicCardScreen final : public atom::Screen, public atom::backend::IAudioB
         };
         [[nodiscard]] auto GetPlaybackInfo() const -> const PlaybackInfo&;
 
-        auto LoadInterfaceFont() -> bool;
+        // Explicit custom interface font (any language), configured in source by
+        // the developer. The example never searches the host for a font. An
+        // empty path uses the engine's English fallback.
+        auto SetInterfaceFontPath(std::filesystem::path path) -> void;
         [[nodiscard]] auto GetCornerName() const -> std::string_view;
         [[nodiscard]] auto GetAnimationStateName() const -> std::string_view;
 
@@ -241,7 +245,7 @@ class MusicCardScreen final : public atom::Screen, public atom::backend::IAudioB
         atom::render::Renderer2D renderer_;
         atom::render::resources::TextureCache texture_cache_{renderer_};
         atom::render::Font* interface_font_ = nullptr;
-        std::vector<std::byte> interface_font_data_{};
+        std::filesystem::path interface_font_path_{};
         bool interface_font_attempted_ = false;
         bool renderer_initialization_failed_ = false;
         bool renderer_frame_failed_ = false;

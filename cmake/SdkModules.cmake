@@ -16,6 +16,7 @@ set(ATOM_CORE_MODULE_TARGETS
     Atom_Packager
     Atom_Random
     Atom_Sprite
+    Atom_SystemFont
     Atom_Threading
     Atom_Time
     Atom_UTF8

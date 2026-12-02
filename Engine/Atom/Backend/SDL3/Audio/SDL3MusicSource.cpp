@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 
 #include <Atom/Backend/Contracts/Numeric/NumericContract.hpp>
+#include <Atom/Backend/SDL3/Audio/SDL3AudioBackend.hpp>
 #include <Atom/Core/Log/LogSystem.hpp>
 
 namespace atom::backend::sdl3 {
@@ -14,45 +15,53 @@ namespace atom::backend::sdl3 {
 // boundary artifacts but small enough to keep latency reasonable.
 constexpr double stream_duration = 0.1; // seconds
 
-SDL3MusicSource::SDL3MusicSource(std::vector<uint8_t> pcmData, const SDL_AudioSpec& spec)
-    : pcm_data_(std::move(pcmData)), spec_(spec) {}
+SDL3MusicSource::SDL3MusicSource(std::vector<uint8_t> pcmData, const SDL_AudioSpec& spec, SDL3AudioBackend& backend)
+    : backend_(&backend), pcm_data_(std::move(pcmData)), spec_(spec) {}
 
 auto SDL3MusicSource::EnsureStream() -> bool {
     if (stream_)
         return true;
-    if (pcm_data_.empty()) {
+    if (backend_ == nullptr || pcm_data_.empty()) {
         LOG_WARNING(atom::log::audio::Music, "EnsureStream: no PCM data loaded");
         return false;
     }
 
     LOG_DEBUG(atom::log::backend::Audio::sdl3,
-              "Opening stream: fmt=" + std::to_string(spec_.format) + " freq=" + std::to_string(spec_.freq) +
+              "Opening converter: fmt=" + std::to_string(spec_.format) + " freq=" + std::to_string(spec_.freq) +
                   " ch=" + std::to_string(spec_.channels) + " data_bytes=" + std::to_string(pcm_data_.size()));
 
-    // Open stream bound to the default playback device, passing the source
-    // format directly.  The decode thread pushes data in ~100 ms chunks so
-    // that resampler boundary artifacts (the root cause of the 48000 Hz
-    // crackling) are minimised.
-    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec_, nullptr, nullptr);
+    // A converter, not a device stream: source format -> the backend's mix
+    // format. The single device stream is opened by the backend on first Play.
+    stream_ = SDL_CreateAudioStream(&spec_, &backend_->MixSpec());
     if (!stream_) {
-        LOG_ERROR(atom::log::backend::Audio::sdl3,
-                  "Failed to open audio stream: " + std::string(SDL_GetError()));
+        LOG_ERROR(atom::log::backend::Audio::sdl3, "SDL_CreateAudioStream failed: " + std::string(SDL_GetError()));
         return false;
     }
-
-    LOG_DEBUG(atom::log::backend::Audio::sdl3, "Audio stream opened successfully");
+    SDL_SetAudioStreamGain(stream_, volume_.load() / 100.0f);
+    if (!backend_->AttachSource(*this)) {
+        SDL_DestroyAudioStream(stream_);
+        stream_ = nullptr;
+        return false;
+    }
+    LOG_DEBUG(atom::log::backend::Audio::sdl3, "Audio converter opened successfully");
     return true;
 }
 
 SDL3MusicSource::~SDL3MusicSource() {
-    // Detach() releases the stream *and* drops this source from the backend's
+    // Detach() releases the converter *and* drops this source from the backend's
     // source registry, so a source destroyed outside a backend switch cannot
     // leave a stale entry behind.
     Detach();
 }
 
 auto SDL3MusicSource::ReleaseBackendHandles() -> void {
+    // Order matters: join the producer, stop the mixer from touching this
+    // source, and only then free the converter the mixer was reading from.
     Stop();
+    if (backend_ != nullptr) {
+        backend_->DetachSource(*this);
+        backend_ = nullptr;
+    }
     // Dropping the buffer makes every later Play() a no-op.
     pcm_data_.clear();
     if (stream_) {
@@ -62,24 +71,38 @@ auto SDL3MusicSource::ReleaseBackendHandles() -> void {
     finished_ = false;
 }
 
+auto SDL3MusicSource::Mix(float* dst, float* temp, int frames) -> void {
+    if (stream_ == nullptr || frames <= 0)
+        return;
+    if (state_.load() != atom::audio::AudioSourceState::Playing)
+        return;
+    const int want = frames * mix_bytes_per_frame;
+    const int got = SDL_GetAudioStreamData(stream_, temp, want);
+    if (got <= 0)
+        return;
+    const int samples = got / static_cast<int>(sizeof(float));
+    for (int i = 0; i < samples; ++i)
+        dst[i] += temp[i];
+}
+
+auto SDL3MusicSource::IsPlaying() const -> bool {
+    return state_.load() == atom::audio::AudioSourceState::Playing;
+}
+
 auto SDL3MusicSource::Play() -> void {
     if (pcm_data_.empty()) {
         LOG_WARNING(atom::log::audio::Music, "Play() called with no data");
         return;
     }
-    if (!EnsureStream()) {
-        LOG_WARNING(atom::log::audio::Music, "Play() aborted: cannot open stream");
+    if (!EnsureStream())
         return;
-    }
 
     if (state_.load() == atom::audio::AudioSourceState::Paused) {
         state_ = atom::audio::AudioSourceState::Playing;
+        if (backend_ != nullptr)
+            backend_->WakeForPlayback();
         thread_running_ = true;
         decode_thread_ = std::thread(&SDL3MusicSource::DecodeLoop, this);
-        if (!SDL_ResumeAudioStreamDevice(stream_)) {
-            LOG_ERROR(atom::log::audio::Music,
-                      "SDL_ResumeAudioStreamDevice failed: " + std::string(SDL_GetError()));
-        }
         LOG_INFO(atom::log::audio::Music, "Playback resumed");
         return;
     }
@@ -93,12 +116,10 @@ auto SDL3MusicSource::Play() -> void {
 
     play_cursor_ = 0;
     finished_ = false;
+    if (backend_ != nullptr)
+        backend_->WakeForPlayback();
     thread_running_ = true;
     decode_thread_ = std::thread(&SDL3MusicSource::DecodeLoop, this);
-
-    if (!SDL_ResumeAudioStreamDevice(stream_)) {
-        LOG_ERROR(atom::log::audio::Music, "SDL_ResumeAudioStreamDevice failed: " + std::string(SDL_GetError()));
-    }
     LOG_INFO(atom::log::audio::Music, "Playback started");
 }
 
@@ -112,12 +133,10 @@ auto SDL3MusicSource::Stop() -> void {
     state_.store(atom::audio::AudioSourceState::Stopped);
     thread_running_ = false;
 
-    // Clear the stream *before* joining the decode thread to unblock any
-    // pending SDL_PutAudioStreamData call.  Otherwise the decode thread
-    // hangs if the stream buffer is full, and join() deadlocks.
+    // Drop the queued block before joining so the producer cannot stay blocked
+    // in a push on a full converter queue.
     if (stream_) {
         SDL_ClearAudioStream(stream_);
-        SDL_PauseAudioStreamDevice(stream_);
     }
 
     if (decode_thread_.joinable()) {
@@ -136,9 +155,6 @@ auto SDL3MusicSource::Pause() -> void {
         return;
     }
     thread_running_ = false;
-    if (stream_) {
-        SDL_PauseAudioStreamDevice(stream_);
-    }
     if (decode_thread_.joinable()) {
         decode_thread_.join();
     }
@@ -210,9 +226,6 @@ auto SDL3MusicSource::IsFinished() const -> bool {
 }
 
 auto SDL3MusicSource::DecodeLoop() -> void {
-    SDL_SetAudioStreamGain(stream_, volume_.load() / 100.0f);
-    SDL_ResumeAudioStreamDevice(stream_);
-
     // Compute a reasonable push size (~100 ms of audio) so resampler
     // boundary artifacts are minimised.  Clamp to [4096, 1 MiB].
     const auto bytes_per_frame = SDL_AUDIO_BYTESIZE(spec_.format) * spec_.channels;
@@ -221,8 +234,8 @@ auto SDL3MusicSource::DecodeLoop() -> void {
         std::clamp(chunk_frames * bytes_per_frame, std::size_t{4096}, std::size_t{1048576});
 
     LOG_DEBUG(atom::log::backend::Audio::sdl3, "DecodeLoop started: chunk=" + std::to_string(stream_chunk) +
-                                                          " total=" + std::to_string(pcm_data_.size()) +
-                                                          " loop=" + std::to_string(loop_.load()));
+                                                   " total=" + std::to_string(pcm_data_.size()) +
+                                                   " loop=" + std::to_string(loop_.load()));
 
     auto last_debug_log = std::chrono::steady_clock::now();
 
@@ -230,6 +243,13 @@ auto SDL3MusicSource::DecodeLoop() -> void {
 
         auto cursor = play_cursor_.load();
         if (cursor < pcm_data_.size()) {
+            // Never run far ahead of the converter: while the output device is
+            // paused (idle timeout, device loss) nobody drains it, and pushing a
+            // long clip would pin the whole queue in memory.
+            if (SDL_GetAudioStreamQueued(stream_) > static_cast<int>(stream_chunk * 4)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                continue;
+            }
             const auto remaining = pcm_data_.size() - cursor;
             const auto toPush = (std::min)(stream_chunk, remaining);
 
@@ -243,9 +263,9 @@ auto SDL3MusicSource::DecodeLoop() -> void {
             // Throttled debug: log push progress every 3 seconds
             const auto now = std::chrono::steady_clock::now();
             if (now - last_debug_log >= std::chrono::seconds(3)) {
-                LOG_DEBUG(atom::log::backend::Audio::sdl3,
-                          "Pushed " + std::to_string(toPush) + " bytes, cursor=" + std::to_string(cursor + toPush) +
-                              "/" + std::to_string(pcm_data_.size()));
+                LOG_DEBUG(atom::log::backend::Audio::sdl3, "Pushed " + std::to_string(toPush) +
+                                                               " bytes, cursor=" + std::to_string(cursor + toPush) +
+                                                               "/" + std::to_string(pcm_data_.size()));
                 last_debug_log = now;
             }
         } else {
@@ -257,11 +277,11 @@ auto SDL3MusicSource::DecodeLoop() -> void {
             // SDL queues input bytes separately from converted output. Flush
             // the converter so the final resampler tail is not stranded.
             if (stream_ && !SDL_FlushAudioStream(stream_)) {
-                LOG_ERROR(atom::log::audio::Music,
-                          "SDL_FlushAudioStream failed: " + std::string(SDL_GetError()));
+                LOG_ERROR(atom::log::audio::Music, "SDL_FlushAudioStream failed: " + std::string(SDL_GetError()));
             }
-            // Wait for the stream to drain before stopping
-            while (thread_running_.load() && SDL_GetAudioStreamAvailable(stream_) > 0) {
+            // Wait for the mix bus to consume the converted tail before stopping.
+            while (thread_running_.load() && state_.load() == atom::audio::AudioSourceState::Playing &&
+                   SDL_GetAudioStreamAvailable(stream_) > 0) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
             if (!thread_running_.load() || state_.load() != atom::audio::AudioSourceState::Playing) {

@@ -93,6 +93,10 @@ auto JobSystem::GetInstance() -> JobSystem& {
     return instance;
 }
 
+auto JobSystem::GetLogicalProcessorCount() noexcept -> std::size_t {
+    return std::max<std::size_t>(std::thread::hardware_concurrency(), 1);
+}
+
 auto JobSystem::Configure(const std::size_t count) -> void {
     const std::scoped_lock lock{submission_mutex_};
     if (state_.load() == State::Stopped)
@@ -109,8 +113,8 @@ auto JobSystem::Start() -> bool {
     if (state != State::Stopped)
         return state == State::Running;
 
-    const auto hardware = std::thread::hardware_concurrency();
-    const auto count = configured_worker_count_ != 0 ? configured_worker_count_ : (hardware > 1 ? hardware - 1 : 1);
+    const auto count = configured_worker_count_ != 0 ? configured_worker_count_
+                                                     : std::max<std::size_t>(GetLogicalProcessorCount() - 1, 1);
     queues_.reserve(count);
     workers_.reserve(count);
     for (std::size_t i = 0; i < count; ++i)

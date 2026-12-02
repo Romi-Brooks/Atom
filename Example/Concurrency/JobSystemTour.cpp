@@ -37,11 +37,14 @@ auto Header(const std::string& title) -> void {
 } // namespace
 
 auto atom::platform::ApplicationMain(int, char**) -> int {
-    // One scheduler for the whole tour. Configure() picks
-    // hardware_concurrency() - 1 workers (>= 1); Start() spawns them.
     auto& jobs = JobSystem::GetInstance();
-    jobs.Configure();
-    jobs.Start();
+    const auto logical_processors = jobs.GetLogicalProcessorCount();
+    // A count of 0 selects automatic sizing, which still starts one worker
+    // on a single processor.
+    jobs.Configure(logical_processors - 1);
+    if (!jobs.Start())
+        return 1;
+    std::cout << "Logical processors: " << logical_processors << ".\n";
     std::cout << "Job system running with " << jobs.WorkerCount() << " worker(s).\n";
 
     // --- 1. A single job: schedule and wait ---------------------------------

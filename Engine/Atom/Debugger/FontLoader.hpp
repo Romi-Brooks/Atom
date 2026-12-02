@@ -17,6 +17,10 @@
 
 #include <Atom/Build/DebuggerExport.hpp>
 
+namespace atom::fs {
+class AssetPath;
+}
+
 namespace atom::debugger {
 
 enum class GlyphPreset { Default, ChineseFull };
@@ -32,6 +36,16 @@ struct FontLoadOptions {
 class ATOM_DEBUGGER_API FontLoader final {
     public:
         [[nodiscard]] static auto LoadFromFile(std::string_view path, const FontLoadOptions& options = {})
+            -> ImFont*;
+
+        // Adds the engine's English-only host fallback to the atlas. When the
+        // host has no usable Latin face, ImGui's embedded default font is used
+        // instead, so the debugger always has readable text.
+        [[nodiscard]] static auto LoadFallback(const FontLoadOptions& options = {}) -> ImFont*;
+
+        // Adds a custom font (any language/glyph preset) read through the
+        // global Vfs. The mount must already exist.
+        [[nodiscard]] static auto LoadFromVfs(const fs::AssetPath& path, const FontLoadOptions& options = {})
             -> ImFont*;
 
         [[nodiscard]] static auto LoadFromMemory(std::span<const std::byte> font_data,

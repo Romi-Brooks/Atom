@@ -14,6 +14,21 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Executable icons are Win32 resources, so attaching one needs the RC language.
+# Enabling it here, at file scope, is what lets atom_application(... ICON ...)
+# work: CMake rejects enable_language() from inside a function on older
+# toolchains, and a vendored project enabling RC incidentally is not a contract.
+# check_language() keeps a Windows toolchain without a resource compiler
+# configuring; such a build only loses the icon, with a clear error if asked
+# for one.
+if(WIN32 AND NOT CMAKE_RC_COMPILER_LOADED)
+    include(CheckLanguage)
+    check_language(RC)
+    if(CMAKE_RC_COMPILER)
+        enable_language(RC)
+    endif()
+endif()
+
 include(GNUInstallDirs)
 
 option(ATOM_BUILD_SHARED "Build Atom as a shared SDK" OFF)

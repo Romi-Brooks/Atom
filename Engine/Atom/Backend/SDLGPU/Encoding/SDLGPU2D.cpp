@@ -115,16 +115,11 @@ auto SDLGPUDevice::ResolvePostProcess2D() -> bool {
     return true;
 }
 
-auto SDLGPUDevice::EnsurePostProcessTarget(const uint32_t width, const uint32_t height) -> bool {
-    auto& frame = CurrentFrame();
-    if (frame.postprocess_texture && frame.postprocess_width == width && frame.postprocess_height == height)
-        return true;
+auto SDLGPUDevice::CreatePostProcessTexture(const uint32_t width, const uint32_t height) -> SDL_GPUTexture* {
     // Counted because a size that flips every frame turns this into a per-frame
     // vkCreateImage/vkAllocateMemory, which is milliseconds on Vulkan and looks
     // like "the encoder is slow" from the outside.
     ++Phases().postprocess_targets;
-    if (frame.postprocess_texture)
-        SDL_ReleaseGPUTexture(device_, frame.postprocess_texture);
     SDL_GPUTextureCreateInfo targetInfo{SDL_GPU_TEXTURETYPE_2D,
                                         static_cast<SDL_GPUTextureFormat>(info_.swapchain_format),
                                         SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
@@ -134,11 +129,27 @@ auto SDLGPUDevice::EnsurePostProcessTarget(const uint32_t width, const uint32_t 
                                         1,
                                         SDL_GPU_SAMPLECOUNT_1,
                                         0};
-    frame.postprocess_texture = SDL_CreateGPUTexture(device_, &targetInfo);
-    if (!frame.postprocess_texture) {
-        frame.postprocess_width = frame.postprocess_height = 0;
+    auto* texture = SDL_CreateGPUTexture(device_, &targetInfo);
+    if (!texture) {
         LOG_ERROR(atom::log::backend::sdl3::Render,
                   "Failed to create Renderer2D post-process target: " + std::string{SDL_GetError()});
+    }
+    return texture;
+}
+
+auto SDLGPUDevice::EnsurePostProcessTarget(const uint32_t width, const uint32_t height) -> bool {
+    auto& frame = CurrentFrame();
+    if (frame.postprocess_texture && frame.postprocess_width == width && frame.postprocess_height == height)
+        return true;
+    if (frame.postprocess_texture)
+        SDL_ReleaseGPUTexture(device_, frame.postprocess_texture);
+    if (frame.blur_texture) {
+        SDL_ReleaseGPUTexture(device_, frame.blur_texture);
+        frame.blur_texture = nullptr;
+    }
+    frame.postprocess_texture = CreatePostProcessTexture(width, height);
+    if (!frame.postprocess_texture) {
+        frame.postprocess_width = frame.postprocess_height = 0;
         return false;
     }
     frame.postprocess_width = width;
@@ -150,23 +161,17 @@ auto SDLGPUDevice::EncodePostProcess(SDL_GPUTexture* source, const uint32_t widt
     auto& frame = CurrentFrame();
     if (postprocess_params_.effect == render::PostProcess2DEffect::None)
         return true;
-    auto* pipeline = GetOrCreateSDLGPUPostProcessPipeline(
-        device_, static_cast<SDL_GPUTextureFormat>(info_.swapchain_format), shader_root_2d_,
-        postprocess_params_.effect, pipeline_set_);
+    auto* pipeline =
+        GetOrCreateSDLGPUPostProcessPipeline(device_, static_cast<SDL_GPUTextureFormat>(info_.swapchain_format),
+                                             shader_root_2d_, postprocess_params_.effect, pipeline_set_);
     if (!pipeline || !source || !frame.swapchain_texture || samplers_2d_.empty())
         return false;
-    const auto sampler = samplers_2d_.begin()->second;
     SDL_GPUColorTargetInfo target{};
     target.texture = frame.swapchain_texture;
     target.load_op = frame.encoded ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
     target.clear_color = {clear_color_.r / 255.0f, clear_color_.g / 255.0f, clear_color_.b / 255.0f,
                           clear_color_.a / 255.0f};
     target.store_op = SDL_GPU_STOREOP_STORE;
-    auto* pass = SDL_BeginGPURenderPass(frame.command_buffer, &target, 1, nullptr);
-    if (!pass)
-        return false;
-    SDL_GPUViewport viewport{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
-    SDL_SetGPUViewport(pass, &viewport);
     SDL_Rect scissor{0, 0, static_cast<int>(width), static_cast<int>(height)};
     if (postprocess_params_.has_region) {
         const auto& region = postprocess_params_.region;
@@ -174,8 +179,9 @@ auto SDLGPUDevice::EncodePostProcess(SDL_GPUTexture* source, const uint32_t widt
                                      static_cast<int>(width));
         const auto top = std::clamp(static_cast<int>(std::floor(region.y - postprocess_params_.feather)), 0,
                                     static_cast<int>(height));
-        const auto right = std::clamp(static_cast<int>(std::ceil(region.x + region.width + postprocess_params_.feather)),
-                                      left, static_cast<int>(width));
+        const auto right =
+            std::clamp(static_cast<int>(std::ceil(region.x + region.width + postprocess_params_.feather)), left,
+                       static_cast<int>(width));
         const auto bottom =
             std::clamp(static_cast<int>(std::ceil(region.y + region.height + postprocess_params_.feather)), top,
                        static_cast<int>(height));
@@ -183,10 +189,71 @@ auto SDLGPUDevice::EncodePostProcess(SDL_GPUTexture* source, const uint32_t widt
     }
     if (scissor.w <= 0 || scissor.h <= 0)
         return true;
-    SDL_SetGPUScissor(pass, &scissor);
-    SDL_BindGPUGraphicsPipeline(pass, pipeline);
-    SDL_GPUTextureSamplerBinding binding{source, sampler};
-    SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+    const auto draw = [&](const SDL_GPUColorTargetInfo& color_target, SDL_GPUTexture* input, SDL_GPUSampler* sampler,
+                          const SDL_Rect& clip, const auto& uniforms) {
+        auto* pass = SDL_BeginGPURenderPass(frame.command_buffer, &color_target, 1, nullptr);
+        if (!pass)
+            return false;
+        const SDL_GPUViewport viewport{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
+        SDL_SetGPUViewport(pass, &viewport);
+        SDL_SetGPUScissor(pass, &clip);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        const SDL_GPUTextureSamplerBinding binding{input, sampler};
+        SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+        SDL_PushGPUFragmentUniformData(frame.command_buffer, 0, &uniforms, sizeof(uniforms));
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+        return true;
+    };
+    if (postprocess_params_.effect == render::PostProcess2DEffect::GaussianBlur) {
+        if (!gaussian_sampler_) {
+            SDL_GPUSamplerCreateInfo info{};
+            info.min_filter = SDL_GPU_FILTER_LINEAR;
+            info.mag_filter = SDL_GPU_FILTER_LINEAR;
+            info.address_mode_u = info.address_mode_v = info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            gaussian_sampler_ = SDL_CreateGPUSampler(device_, &info);
+        }
+        if (!frame.blur_texture)
+            frame.blur_texture = CreatePostProcessTexture(width, height);
+        if (!gaussian_sampler_ || !frame.blur_texture)
+            return false;
+
+        struct alignas(16) BlurParams {
+                float radius;
+                float corner_radius;
+                float feather;
+                float mask_enabled;
+                float region_x;
+                float region_y;
+                float region_w;
+                float region_h;
+                float vertical;
+                float unused[3];
+        } blur{};
+        blur.radius = postprocess_params_.amount;
+        // Include the maximum vertical kernel footprint around the final scissor.
+        constexpr int padding = 65;
+        const int first_row = std::max(0, scissor.y - padding);
+        const int end_row = std::min(static_cast<int>(height), scissor.y + scissor.h + padding);
+        const SDL_Rect horizontal_clip{scissor.x, first_row, scissor.w, end_row - first_row};
+        SDL_GPUColorTargetInfo horizontal{};
+        horizontal.texture = frame.blur_texture;
+        horizontal.load_op = SDL_GPU_LOADOP_CLEAR;
+        horizontal.store_op = SDL_GPU_STOREOP_STORE;
+        if (!draw(horizontal, source, gaussian_sampler_, horizontal_clip, blur))
+            return false;
+
+        const auto& region = postprocess_params_.region;
+        blur.corner_radius = postprocess_params_.corner_radius;
+        blur.feather = postprocess_params_.feather;
+        blur.mask_enabled = postprocess_params_.has_region ? 1.0f : 0.0f;
+        blur.region_x = region.x / static_cast<float>(width);
+        blur.region_y = region.y / static_cast<float>(height);
+        blur.region_w = region.width / static_cast<float>(width);
+        blur.region_h = region.height / static_cast<float>(height);
+        blur.vertical = 1.0f;
+        return draw(target, frame.blur_texture, gaussian_sampler_, scissor, blur);
+    }
     struct alignas(16) Params {
             float a;
             float b;
@@ -207,29 +274,6 @@ auto SDLGPUDevice::EncodePostProcess(SDL_GPUTexture* source, const uint32_t widt
     } else if (postprocess_params_.effect == render::PostProcess2DEffect::Glitch) {
         params = {postprocess_params_.progress, postprocess_params_.intensity, postprocess_params_.time,
                   postprocess_params_.direction};
-    } else {
-        struct alignas(16) BlurParams {
-                float radius;
-                float corner_radius;
-                float feather;
-                float mask_enabled;
-                float region_x;
-                float region_y;
-                float region_w;
-                float region_h;
-        } blur{};
-        blur.radius = postprocess_params_.amount;
-        blur.corner_radius = postprocess_params_.corner_radius;
-        blur.feather = postprocess_params_.feather;
-        blur.mask_enabled = postprocess_params_.has_region ? 1.0f : 0.0f;
-        blur.region_x = static_cast<float>(postprocess_params_.region.x) / static_cast<float>(width);
-        blur.region_y = static_cast<float>(postprocess_params_.region.y) / static_cast<float>(height);
-        blur.region_w = static_cast<float>(postprocess_params_.region.width) / static_cast<float>(width);
-        blur.region_h = static_cast<float>(postprocess_params_.region.height) / static_cast<float>(height);
-        SDL_PushGPUFragmentUniformData(frame.command_buffer, 0, &blur, sizeof(blur));
-        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-        SDL_EndGPURenderPass(pass);
-        return true;
     }
     const auto& region = postprocess_params_.region;
     if (postprocess_params_.has_region) {
@@ -246,16 +290,12 @@ auto SDLGPUDevice::EncodePostProcess(SDL_GPUTexture* source, const uint32_t widt
     params.corner_radius = postprocess_params_.corner_radius;
     params.feather = postprocess_params_.feather;
     params.unused0 = postprocess_params_.has_region ? 1.0f : 0.0f; // uMask.z: mask enabled
-    SDL_PushGPUFragmentUniformData(frame.command_buffer, 0, &params, sizeof(params));
-    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-    SDL_EndGPURenderPass(pass);
-    return true;
+    return draw(target, source, samplers_2d_.begin()->second, scissor, params);
 }
 
 auto SDLGPUDevice::CreateTexture2D(const uint32_t width, const uint32_t height) -> render::Texture2D {
     if (!device_ || width == 0 || height == 0) {
-        LOG_WARNING(atom::log::backend::sdl3::Render,
-                    "CreateTexture2D rejected invalid device or zero-sized texture");
+        LOG_WARNING(atom::log::backend::sdl3::Render, "CreateTexture2D rejected invalid device or zero-sized texture");
         return render::invalid_texture_2d;
     }
     ++Phases().texture_creates;
@@ -640,10 +680,18 @@ auto SDLGPUDevice::Release2DResources() -> void {
     if (device_) {
         ReleaseSDLGPU2DPipelineSet(device_, pipeline_set_);
         pipeline_2d_ = nullptr;
+        if (gaussian_sampler_) {
+            SDL_ReleaseGPUSampler(device_, gaussian_sampler_);
+            gaussian_sampler_ = nullptr;
+        }
         for (auto& frame : frames_) {
             if (frame.postprocess_texture) {
                 SDL_ReleaseGPUTexture(device_, frame.postprocess_texture);
                 frame.postprocess_texture = nullptr;
+            }
+            if (frame.blur_texture) {
+                SDL_ReleaseGPUTexture(device_, frame.blur_texture);
+                frame.blur_texture = nullptr;
             }
             if (frame.vertex_buffer) {
                 SDL_ReleaseGPUBuffer(device_, frame.vertex_buffer);

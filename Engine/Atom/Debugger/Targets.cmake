@@ -43,7 +43,7 @@ target_link_libraries(Atom_Debugger PUBLIC Atom_3rd_ImGui_SDL3 Atom_Concurrency)
 
 # Runtime is a .cpp-only dependency here: no public Debugger header includes Runtime/, so
 # keeping it PRIVATE stops every overlay consumer from inheriting the Runtime dependency tree as well.
-target_link_libraries(Atom_Debugger PRIVATE Atom_Runtime Atom_Backend_SDLGPU_Debug)
+target_link_libraries(Atom_Debugger PRIVATE Atom_Runtime Atom_Backend_SDLGPU_Debug Atom_SystemFont Atom_FS)
 if(WIN32)
     target_link_libraries(Atom_Debugger PUBLIC opengl32 gdi32)
 endif()

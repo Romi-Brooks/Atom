@@ -93,7 +93,6 @@ class ATOM_DEBUGGER_API OverlayManager final {
         RenderWindow& window_;
         std::unique_ptr<IDebugImGuiBackend> backend_;
         std::unique_ptr<runtime::RuntimeConnection> event_connection_;
-        std::unique_ptr<runtime::RuntimeConnection> update_connection_;
         std::unique_ptr<runtime::RuntimeConnection> overlay_connection_;
         std::unique_ptr<runtime::RuntimeConnection> shutdown_connection_;
         std::vector<PanelEntry> panels_;

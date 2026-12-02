@@ -84,6 +84,28 @@ cmake --build build --parallel
 
 If the submodules were skipped during cloning, run `git submodule update --init --recursive` before configuring CMake.
 
+### Application Icons
+
+Windows takes an executable's icon from its PE resources, so the icon is
+compiled into the binary instead of shipped beside it. Pass `ICON` to
+`atom_application`:
+
+```cmake
+add_executable(Homeless ${sources})
+target_link_libraries(Homeless PRIVATE Atom::Runtime)
+atom_application(Homeless WINDOWED ICON Assets/Homeless.ico)
+```
+
+The helper writes the small `.rc` script, compiles it into the target, and
+relinks the executable when the `.ico` changes. Prefer a multi-size `.ico`
+(16, 24, 32, 48, 64, 128, 256 px) so Explorer, the taskbar, and high-DPI title
+bars each get a native bitmap rather than a scaled one. That single resource
+also supplies the window icon: SDL3 registers its window class from the
+executable's first icon group. `ICON` requires the `RC` language, which the
+top-level build and the installed `AtomConfig.cmake` already enable on Windows;
+non-Windows builds ignore the argument, since desktop icons there come from
+package metadata instead of the binary.
+
 ### Running Tests
 
 Atom's tests build by default. Set `ATOM_BUILD_TESTS=OFF` to disable them.

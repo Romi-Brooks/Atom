@@ -8,14 +8,15 @@
 
 #include <Atom/Backend/Contracts/Audio/IAudioDecoder.hpp>
 #include <Atom/Backend/Contracts/Numeric/NumericContract.hpp>
+#include <Atom/Backend/SDL3/Audio/SDL3AudioBackend.hpp>
 #include <Atom/Core/Concurrency/ThreadRegistry.hpp>
 #include <Atom/Core/Log/LogSystem.hpp>
 
 namespace atom::backend::sdl3 {
 
 SDL3StreamingMusicSource::SDL3StreamingMusicSource(std::unique_ptr<atom::audio::IAudioDecoder> decoder,
-                                                   const SDL_AudioSpec& spec)
-    : spec_(spec), decoder_(std::move(decoder)) {
+                                                   const SDL_AudioSpec& spec, SDL3AudioBackend& backend)
+    : spec_(spec), decoder_(std::move(decoder)), backend_(&backend) {
     // The ring buffer is allocated lazily by BeginDecoding(): a source that was
     // only opened (the common case for prefetched neighbours of the current
     // track) must not reserve megabytes of PCM it may never decode.
@@ -28,7 +29,13 @@ SDL3StreamingMusicSource::~SDL3StreamingMusicSource() {
 }
 
 auto SDL3StreamingMusicSource::ReleaseBackendHandles() -> void {
+    // Stop the producer, then leave the mix bus before the converter it reads
+    // from is destroyed.
     Stop();
+    if (backend_ != nullptr) {
+        backend_->DetachSource(*this);
+        backend_ = nullptr;
+    }
     // Releasing the decoder makes every later Play() a no-op, so a detached
     // source cannot reopen a stream on a backend that no longer owns it.
     decoder_.reset();
@@ -54,9 +61,8 @@ auto SDL3StreamingMusicSource::EnsureRingBuffer() -> bool {
     try {
         ring_buffer_.resize(ring_buffer_capacity);
     } catch (const std::bad_alloc&) {
-        LOG_ERROR(atom::log::audio::Music,
-                  "Failed to allocate the " + std::to_string(ring_buffer_capacity) +
-                      "-byte streaming ring buffer; playback cannot start");
+        LOG_ERROR(atom::log::audio::Music, "Failed to allocate the " + std::to_string(ring_buffer_capacity) +
+                                               "-byte streaming ring buffer; playback cannot start");
         return false;
     }
     return true;
@@ -78,32 +84,52 @@ auto SDL3StreamingMusicSource::EnsureStream() -> bool {
         LOG_WARNING(atom::log::audio::Music, "EnsureStream: no valid decoder");
         return false;
     }
+    if (backend_ == nullptr) {
+        LOG_WARNING(atom::log::audio::Music, "EnsureStream: the backend was already shut down");
+        return false;
+    }
 
-    // Log source vs device format at INFO: a mismatch means SDL converts or
-    // resamples every callback on the audio threads, which is the first thing
-    // to correlate when per-track playback cost varies.
-    SDL_AudioSpec device_spec{};
-    int device_sample_frames = 0;
-    const bool has_device_spec =
-        SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device_spec, &device_sample_frames);
+    // Log source vs mix format at INFO: a mismatch means the converter
+    // resamples every block on the audio thread, which is the first thing to
+    // correlate when per-track playback cost varies.
+    const auto& mix = backend_->MixSpec();
     LOG_INFO(atom::log::backend::Audio::sdl3,
-             "Opening streaming stream: source fmt=" + std::to_string(static_cast<int>(spec_.format)) +
-                 " freq=" + std::to_string(spec_.freq) + " ch=" + std::to_string(spec_.channels) +
-                 "; device " +
-                 (has_device_spec ? "fmt=" + std::to_string(static_cast<int>(device_spec.format)) +
-                                        " freq=" + std::to_string(device_spec.freq) +
-                                        " ch=" + std::to_string(device_spec.channels) +
-                                        " buffer=" + std::to_string(device_sample_frames) + " frames"
-                                  : "format unavailable"));
+             "Opening streaming converter: source fmt=" + std::to_string(static_cast<int>(spec_.format)) +
+                 " freq=" + std::to_string(spec_.freq) + " ch=" + std::to_string(spec_.channels) + "; mix f32 " +
+                 std::to_string(mix.freq) + " Hz " + std::to_string(mix.channels) + " ch");
 
-    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec_, nullptr, nullptr);
+    // Converter only: the backend's single output stream is the device.
+    stream_ = SDL_CreateAudioStream(&spec_, &mix);
     if (!stream_) {
-        LOG_ERROR(atom::log::backend::Audio::sdl3,
-                  "Failed to open audio stream: " + std::string(SDL_GetError()));
+        LOG_ERROR(atom::log::backend::Audio::sdl3, "SDL_CreateAudioStream failed: " + std::string(SDL_GetError()));
+        return false;
+    }
+    SDL_SetAudioStreamGain(stream_, volume_.load() / 100.0f);
+    if (!backend_->AttachSource(*this)) {
+        SDL_DestroyAudioStream(stream_);
+        stream_ = nullptr;
         return false;
     }
 
     return true;
+}
+
+auto SDL3StreamingMusicSource::Mix(float* dst, float* temp, int frames) -> void {
+    if (stream_ == nullptr || frames <= 0)
+        return;
+    if (state_.load() != atom::audio::AudioSourceState::Playing)
+        return;
+    const int want = frames * mix_bytes_per_frame;
+    const int got = SDL_GetAudioStreamData(stream_, temp, want);
+    if (got <= 0)
+        return;
+    const int samples = got / static_cast<int>(sizeof(float));
+    for (int i = 0; i < samples; ++i)
+        dst[i] += temp[i];
+}
+
+auto SDL3StreamingMusicSource::IsPlaying() const -> bool {
+    return state_.load() == atom::audio::AudioSourceState::Playing;
 }
 
 auto SDL3StreamingMusicSource::Play() -> void {
@@ -120,7 +146,8 @@ auto SDL3StreamingMusicSource::Play() -> void {
         if (!EnsureRingBuffer())
             return;
         state_ = atom::audio::AudioSourceState::Playing;
-        SDL_ResumeAudioStreamDevice(stream_);
+        if (backend_ != nullptr)
+            backend_->WakeForPlayback();
         if (!thread_running_.exchange(true)) {
             if (decode_thread_.joinable())
                 decode_thread_.join();
@@ -160,7 +187,6 @@ auto SDL3StreamingMusicSource::HaltDecoding() -> void {
     wake_cv_.notify_all();
     if (stream_) {
         SDL_ClearAudioStream(stream_);
-        SDL_PauseAudioStreamDevice(stream_);
     }
     if (decode_thread_.joinable()) {
         decode_thread_.join();
@@ -190,10 +216,9 @@ auto SDL3StreamingMusicSource::BeginDecoding() -> bool {
     decode_error_ = false;
     state_ = atom::audio::AudioSourceState::Playing;
     thread_running_ = true;
+    if (backend_ != nullptr)
+        backend_->WakeForPlayback();
     decode_thread_ = std::thread(&SDL3StreamingMusicSource::DecodeLoop, this);
-    if (!SDL_ResumeAudioStreamDevice(stream_)) {
-        LOG_ERROR(atom::log::audio::Music, "SDL_ResumeAudioStreamDevice failed: " + std::string(SDL_GetError()));
-    }
     return true;
 }
 
@@ -215,9 +240,6 @@ auto SDL3StreamingMusicSource::Pause() -> void {
         return;
     thread_running_ = false;
     wake_cv_.notify_all();
-    if (stream_) {
-        SDL_PauseAudioStreamDevice(stream_);
-    }
     // Wait for DecodeLoop to leave before returning. This makes a subsequent
     // Play() deterministic: it can always start a fresh worker for resume.
     if (decode_thread_.joinable()) {
@@ -281,8 +303,8 @@ auto SDL3StreamingMusicSource::SetPlayingOffset(const float seconds) -> bool {
     HaltDecoding();
 
     if (!decoder_->SeekToFrame(target_frame)) {
-        LOG_WARNING(atom::log::audio::Music, "SetPlayingOffset(" + std::to_string(seconds) +
-                                                 "s) failed: the decoder rejected the position");
+        LOG_WARNING(atom::log::audio::Music,
+                    "SetPlayingOffset(" + std::to_string(seconds) + "s) failed: the decoder rejected the position");
         return false;
     }
     position_base_frames_ = target_frame;
@@ -302,9 +324,8 @@ auto SDL3StreamingMusicSource::SetPlayingOffset(const float seconds) -> bool {
         // A later Play() must start here instead of rewinding over the seek.
         decoder_positioned_ = true;
     }
-    LOG_INFO(atom::log::audio::Music,
-             "Streaming playback seek to " + std::to_string(static_cast<double>(seconds)) + "s (frame " +
-                 std::to_string(target_frame) + ")");
+    LOG_INFO(atom::log::audio::Music, "Streaming playback seek to " + std::to_string(static_cast<double>(seconds)) +
+                                          "s (frame " + std::to_string(target_frame) + ")");
     return true;
 }
 
@@ -337,8 +358,8 @@ auto SDL3StreamingMusicSource::IsFinished() const -> bool {
     // EOF is distinct from Stop(): Stop() only changes the source state, while
     // natural completion leaves eof_ set after both the ring buffer and SDL's
     // device queue have drained. Decode failures are not reported as EOF.
-    return eof_.load() && !decode_error_.load() &&
-           state_.load() == atom::audio::AudioSourceState::Stopped && ReadableBytes() == 0;
+    return eof_.load() && !decode_error_.load() && state_.load() == atom::audio::AudioSourceState::Stopped &&
+           ReadableBytes() == 0;
 }
 
 auto SDL3StreamingMusicSource::TryResyncAfterDecodeError() -> void {
@@ -369,16 +390,14 @@ auto SDL3StreamingMusicSource::TryResyncAfterDecodeError() -> void {
     progress_logged_frames_ = 0;
     position_base_frames_ = target;
     eof_ = false;
-    LOG_WARNING(atom::log::audio::Music,
-                "Decode error at frame " + std::to_string(error_frame) + "; resynced to frame " +
-                    std::to_string(target) + " (attempt " + std::to_string(resync_attempts_) + "/" +
-                    std::to_string(resync_attempts_limit) + ")");
+    LOG_WARNING(atom::log::audio::Music, "Decode error at frame " + std::to_string(error_frame) +
+                                             "; resynced to frame " + std::to_string(target) + " (attempt " +
+                                             std::to_string(resync_attempts_) + "/" +
+                                             std::to_string(resync_attempts_limit) + ")");
 }
 
 auto SDL3StreamingMusicSource::DecodeLoop() -> void {
     atom::concurrency::ThreadRegistry::ScopedRegistration registration{"AudioDecode"};
-    SDL_SetAudioStreamGain(stream_, volume_.load() / 100.0f);
-    SDL_ResumeAudioStreamDevice(stream_);
 
     const auto bytes_per_frame = SDL_AUDIO_BYTESIZE(spec_.format) * spec_.channels;
     const auto chunk_frames = static_cast<std::size_t>(spec_.freq * chunk_duration);
@@ -391,9 +410,9 @@ auto SDL3StreamingMusicSource::DecodeLoop() -> void {
         std::max(stream_chunk, static_cast<std::size_t>(bytes_per_second * sdl_queue_target_duration));
     const auto progress_interval_frames = static_cast<std::uint64_t>(spec_.freq * progress_log_interval_seconds);
 
-    LOG_DEBUG(atom::log::backend::Audio::sdl3,
-              "DecodeLoop (streaming) started: chunk=" + std::to_string(stream_chunk) +
-                  " watermark=" + std::to_string(watermark) + " loop=" + std::to_string(loop_.load()));
+    LOG_DEBUG(atom::log::backend::Audio::sdl3, "DecodeLoop (streaming) started: chunk=" + std::to_string(stream_chunk) +
+                                                   " watermark=" + std::to_string(watermark) +
+                                                   " loop=" + std::to_string(loop_.load()));
 
     while (thread_running_.load() && state_.load() == atom::audio::AudioSourceState::Playing) {
 
@@ -499,8 +518,7 @@ auto SDL3StreamingMusicSource::DecodeLoop() -> void {
             // out a full sleep interval.
             while (thread_running_.load() && SDL_GetAudioStreamAvailable(stream_) > 0) {
                 std::unique_lock<std::mutex> lock{wake_mutex_};
-                wake_cv_.wait_for(lock, std::chrono::milliseconds(10),
-                                  [this] { return !thread_running_.load(); });
+                wake_cv_.wait_for(lock, std::chrono::milliseconds(10), [this] { return !thread_running_.load(); });
             }
             if (!thread_running_.load() || state_.load() != atom::audio::AudioSourceState::Playing) {
                 break;
@@ -521,8 +539,7 @@ auto SDL3StreamingMusicSource::DecodeLoop() -> void {
         // asks the thread to leave so a join() from any thread is prompt.
         {
             std::unique_lock<std::mutex> lock{wake_mutex_};
-            wake_cv_.wait_for(lock, std::chrono::milliseconds(10),
-                              [this] { return !thread_running_.load(); });
+            wake_cv_.wait_for(lock, std::chrono::milliseconds(10), [this] { return !thread_running_.load(); });
         }
     }
 
