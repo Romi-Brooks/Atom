@@ -13,7 +13,7 @@
 | CORE-003 / CORE-005 | 本轮不新增 mount provider。GUI 依赖 Debugger，关闭后没有操作界面 | Filesystem 目录保持现状，GUI 走 Runtime 与 Renderer2D，CLI 和 TUI 可脱离图形后端 |
 
 重构顺序为写入与读取契约、共享操作、终端入口和桌面 GUI。GUI 提供目录树、资源列表、类型筛选、
-详情、校验和 Atom_Log 输出。工具可使用引擎的底层组件，工具工作流留在 `Tools/Packager`。
+详情、校验和 Atom_Log 输出。工具可使用引擎的底层组件，工具工作流留在 `../../Tools/Packager`。
 验收包括旧命令、Unicode 路径、覆盖失败、损坏包、Release（Debugger 关闭）和 Homeless 的现有打包流程。
 
 ## 实现与取舍

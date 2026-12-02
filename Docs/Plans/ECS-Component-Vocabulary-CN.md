@@ -2,7 +2,7 @@
 
 > 状态：**冻结**。A0.1 的交付物；T1.1 起所有新增 ECS 组件必须遵循本文。
 > 更新日期：2026-10-25
-> 关联：[统一清单](../../Issues/Remaining-Issues.md) 的 A0.1 与 G0.2。
+> 关联：[统一清单](../Issues/Remaining-Issues.md) 的 A0.1 与 G0.2。
 
 ## 1. 为什么需要一份准入规则
 
@@ -66,7 +66,7 @@ Get-ChildItem ECS -File | Select-String -Pattern '^#include <(Render|Asset|Physi
 |---|---|---|
 | `Position` / `Velocity` / `Rotation` / `Scale` | 通用变换 | P0 遗留的分量表示；T1.1 的 `Transform2D` 与之并存，新代码优先用 `Transform2D` |
 | `Name` | 身份 | 可选展示名；`std::string` 只在这里按需付出 |
-| `Health` | **测试夹具** | 仅被 `Test/ECS/EntityWorldTest.cpp` 用作"任意值组件"样例。它不是引擎的游戏规则，玩法不得建立其上；T1.1 之后若要留一个样例组件，优先用它而不是再引入一个 |
+| `Health` | **测试夹具** | 仅被 `../../Test/ECS/EntityWorldTest.cpp` 用作"任意值组件"样例。它不是引擎的游戏规则，玩法不得建立其上；T1.1 之后若要留一个样例组件，优先用它而不是再引入一个 |
 | `Active` / `Static` / `PendingDestroy` | 标签 | 空类型，presence 即数据；禁止 `Patch()` |
 
 **不得**为了某个玩法把 `Health`/`Inventory`/`Quest` 之类扩成引擎规则（见 `Subsystem-Plans-CN.md`
@@ -83,7 +83,7 @@ P0 的决定：**接受逐组合显式实例化，不做类型擦除、不做动
 1. 全部实例化集中在 `ECS/EntityWorld.cpp` 的同一个区块（`ATOM_ECS_INSTANTIATE*` 宏之后），不得分散到其他
    `.cpp`。新增查询 = **在该区块增加一行**，不改任何头文件。
 2. 每个组合必须真有系统在用。没有调用点的组合是纯编译期负担，评审时删掉。
-3. 新增组合时同时补一条 headless 测试（`Test/ECS/`），断言该组合能取到预期实体集合——这是唯一能在 CI 里
+3. 新增组合时同时补一条 headless 测试（`../../Test/ECS`），断言该组合能取到预期实体集合——这是唯一能在 CI 里
    发现"忘了实例化"的地方。
 4. 若组合数量超过约 20 个，再单独评估类型擦除式迭代；不得在 T1.1/T1.2/T3.1 期间顺手改掉实例化机制。
 
@@ -101,7 +101,7 @@ P0 的决定：**接受逐组合显式实例化，不做类型擦除、不做动
 2. 把它加进 `ATOM_ECS_COMPONENTS` 宏列表。
 3. 在 `ECS/EntityWorld.cpp` 里加一行 `ATOM_ECS_INSTANTIATE(Type)`（值组件）或
    `ATOM_ECS_INSTANTIATE_TAG(Type)`（空标签）。
-4. 若有系统要遍历它，在同一区块加 `ATOM_ECS_INSTANTIATE_ITERATION(Type)`，并在 `Test/ECS/` 补测试。
+4. 若有系统要遍历它，在同一区块加 `ATOM_ECS_INSTANTIATE_ITERATION(Type)`，并在 `../../Test/ECS` 补测试。
 5. 在本文第 4 节登记它的类别与存在理由。
 
 跳过任何一步的后果分别是：编译失败（2/3）、链接失败（4）、或者一个没人校验的隐藏组合（4 的测试）。

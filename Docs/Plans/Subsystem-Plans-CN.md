@@ -1,7 +1,7 @@
 # Atom 子系统设计与实施记录
 
 > 状态：**合并文档**（2026-10-29）。原先 `..` 下的 8 份子系统文档按主题并入本文，设计论证及阶段历史保留，当前状态以开头的复核表为准。
-> 任务排期、缺陷与技术债统一见 [Remaining Issues](../../Issues/Remaining-Issues.md)；
+> 任务排期、缺陷与技术债统一见 [Remaining Issues](../Issues/Remaining-Issues.md)；
 > 本文件只回答「某个子系统当初为什么这样设计、现在做到哪一步」。
 
 | 节 | 主题 | 现状 |
@@ -156,7 +156,7 @@ kind = "config"
 | `OverlayFileSystem`：高优先级命中，List 合并覆盖 | `Filesystem/OverlayFileSystem.hpp/.cpp` | |
 | `Vfs`：按 mount 名挂载表，多后端按 priority 排序 | `Filesystem/Vfs.hpp/.cpp` | 挂载/卸载立即生效 |
 | `PackageFileSystem`：APKG v2 只读挂载 | `Filesystem/PackageFileSystem.hpp/.cpp` | 独立解析，`List` 使用 v2 目录表 |
-| CMake target `Atom_FS` | `../../../CMakeLists.txt` | 全部新后端已编入 |
+| CMake target `Atom_FS` | `../../CMakeLists.txt` | 全部新后端已编入 |
 | CTest | `Filesystem/Test/` | `AssetPath` / `NativeFileSystem` / `MemoryFileSystem` / `OverlayVfs` / `PackageFileSystem` |
 
 ##### Atom_Assets 阶段 B
@@ -169,7 +169,7 @@ kind = "config"
 | `IResourceLoader` / `TypedResourceLoader<T>` | `Asset/IResourceLoader.hpp/.cpp` | `ResourceType()` 供类型检查；`MapFsResult` |
 | `ResourceManager`：按 kind 注册 loader、按 id 去重缓存 | `Asset/ResourceManager.hpp/.cpp` | D5 只去重；D6 同步 |
 | `SetRecycleCallback` | 同上 | 最后句柄释放时回调，经共享 `RecycleHooks` 对已缓存记录也生效 |
-| CMake target `Atom_Assets` | `../../../CMakeLists.txt` | PUBLIC `Atom_FS`，已挂入 `Atom_Core` |
+| CMake target `Atom_Assets` | `../../CMakeLists.txt` | PUBLIC `Atom_FS`，已挂入 `Atom_Core` |
 | CTest | `Asset/Test/ResourceManagerTests.cpp` | `Atom_Assets.ResourceManager` |
 
 ##### 阶段 C（消费者迁移）
@@ -181,7 +181,7 @@ kind = "config"
 
 ##### 阶段 D：验收与回归
 
-- 可运行验收示例 `../../../Test/Asset/StageDAcceptanceTest.cpp`：从目录挂载（MemoryFileSystem，priority 200）与 APKG 挂载（APKG v2，priority 100）分别用同一 URI 加载 Texture + Audio + Script，并断言共享同一实例；含高优先级覆盖低优先级的回归断言。
+- 可运行验收示例 `../../Test/Asset/StageDAcceptanceTest.cpp`：从目录挂载（MemoryFileSystem，priority 200）与 APKG 挂载（APKG v2，priority 100）分别用同一 URI 加载 Texture + Audio + Script，并断言共享同一实例；含高优先级覆盖低优先级的回归断言。
 - `AudioClipResourceLoader`（kind=Audio）让音频与 Script/Texture 一样走 `ResourceManager` 统一共享。
 - `MusicPlayer` 新增 `Load(IFileSystem, AssetPath)`，`Track` 持有 `IFile` 所有权保证流式解码器生命周期。
 - CTest `Atom_Assets.StageDAcceptance`。
@@ -251,7 +251,7 @@ kind = "config"
 | C 消费者迁移 | 1.0k–1.8k 行 | **已完成** | 原高风险（C3 为主）；已落地 |
 | D 验收与回归 | ~0.5k 行 | **已完成** | 验收示例 + CTest + MusicPlayer VFS + AudioClipResourceLoader |
 
-参考：当前 Atom 自有代码约 184 个文件 / 17.7k 行（不含 `../../../ThirdParty`）。
+参考：当前 Atom 自有代码约 184 个文件 / 17.7k 行（不含 `../../ThirdParty`）。
 
 ### 12. 与其它未完成项的关系
 
@@ -288,7 +288,7 @@ kind = "config"
 >   `AssetKind::Font`），字体字节进入异步 acquire 机制。
 > - `Example/MusicCard/MusicCardScreen.{hpp,cpp}` —— 背景纹理改为 `LoadAsync` + 每帧
 >   `PumpAsync()`，不再在渲染线程同步解码。
-> - 测试：`../../../Test/Asset/ResourceManagerAsyncTest.cpp`、`Test/Asset/FontFileLoaderTest.cpp`、
+> - 测试：`../../Test/Asset/ResourceManagerAsyncTest.cpp`、`Test/Asset/FontFileLoaderTest.cpp`、
 > `Test/Render/TextureCacheTest.cpp`。
 
 ### 目标（一句话）
@@ -863,7 +863,7 @@ atom_compile_shader_abs(ABS_SOURCE_PATH STAGE)
 # 或：保留 atom_compile_shader(source stage) 但内部走一个可配置的 source dir
 ```
 
-游戏开发者在自己项目的 `../../../CMakeLists.txt` 里：
+游戏开发者在自己项目的 `../../CMakeLists.txt` 里：
 
 ```cmake
 include(Render/Shader/AtomShaders.cmake)   # 拿到函数 + 工具链变量（glslc/dxc/...）
@@ -954,7 +954,7 @@ mod 作者**声明自己需要什么**，宿主在加载 mod 时替它执行挂�
    `Vfs::GetInstance().Mount(mount, priority, fs)`。
 4. 再执行 mod 的 `main.lua`。
 
-这样 mod 只能访问自己的目录（`NativeFileSystem` 的 canonicalization 已防 `../..`
+这样 mod 只能访问自己的目录（`NativeFileSystem` 的 canonicalization 已防 `..`
 与 symlink 逃逸），脚本里用 `Atom.Audio.Music.Load("song", "mymod://audio/song.ogg")`
 即可，字符串 AssetPath 就是唯一自然边界。
 

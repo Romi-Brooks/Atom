@@ -36,7 +36,7 @@
 
 ### 1.1 为什么做 SDK
 
-当前仓库是一个**自带可执行文件、静态链接**的引擎工程：示例和测试都在源码树里，用 `Engine/` 作为 include 根，靠 `Atom_All` / 各模块 target 链接。这适合开发，不适合交付：
+当前仓库是一个**自带可执行文件、静态链接**的引擎工程：示例和测试都在源码树里，用 `../../Engine` 作为 include 根，靠 `Atom_All` / 各模块 target 链接。这适合开发，不适合交付：
 
 - 用户不应该拿到源码树再自己编译引擎；
 - 用户应该拿到 `include/` + `bin/` + `lib/`，像 SDL/SFML 一样 `find_package` 后直接写游戏；
@@ -66,7 +66,7 @@
 | 测试/示例输出目录 `AtomTest/`、`AtomExample/` | 已完成（`a9ecf17`） |
 | 删除无用的 `Engine/Atom.cpp` 与 `Atom_Engine` | 已完成（`c47a7ff`） |
 | 单元测试 | 81/81 通过（Debug，Windows MinGW） |
-| CI | `.github/workflows/sdk-release.yml`（Build Release SDK）：目标为 `master` 的 PR 构建并测试，`v*` 标签构建、测试、打包并发布 |
+| CI | `../../.github/workflows/sdk-release.yml`（Build Release SDK）：目标为 `master` 的 PR 构建并测试，`v*` 标签构建、测试、打包并发布 |
 
 ---
 
@@ -148,7 +148,7 @@ SDL3 做成 DLL 后，全进程只有一份，任何 Atom DLL 都可以安全使
 
 规则：单例在头里声明、在**唯一一个** `.cpp` 里定义；公开头里不允许可变的 `inline` 变量或函数局部 `static`。
 
-已对 `Engine/` 213 个公开头 + Example/Tools 19 个头做全量审计：
+已对 `../../Engine` 213 个公开头 + Example/Tools 19 个头做全量审计：
 
 | 检查项 | 结果 |
 |---|---|
@@ -199,7 +199,7 @@ target_link_libraries(my_game PRIVATE Atom::Graphics Atom::Runtime Atom::Entry)
 | D13 | 删除 `Atom_Engine` 与 `Engine/Atom.cpp` | 只打印 banner，不测入口/运行时，对 SDK 无用 | 改造成冒烟程序（用户决定不需要） |
 | D14 | 不做全能力头文件 | 编译成本、依赖泄漏、层级纪律 | `Atom.hpp` 包含一切 |
 | D15 | 不导出 `Atom_All` / `Atom_Core` 兼容包到 SDK | 避免用户「一把梭」全链，编译/体积失控 | 导出便利包 |
-| D16 | 只安装 public 头文件（排除后端实现、内部组合层；SDL 头不安装；ImGui/Lua 头作为受控第三方随包提供） | 防止用户依赖 SDL/内部实现；ImGui/Lua 是公开调试与脚本能力所必需 | 整个 `Engine/` 原样安装 |
+| D16 | 只安装 public 头文件（排除后端实现、内部组合层；SDL 头不安装；ImGui/Lua 头作为受控第三方随包提供） | 防止用户依赖 SDL/内部实现；ImGui/Lua 是公开调试与脚本能力所必需 | 整个 `../../Engine` 原样安装 |
 | D17 | ABI：同工具链、同 Debug/Release；每个包自包含 | C++ ABI 现实；与 SFML 一致 | 承诺任意编译器（需要 C facade） |
 | D18 | `Atom.Debugger.dll` **必进 v1**，公开 `Overlay.hpp` 等头，用户可写自定义 ImGui 面板 | 调试能力对用户很重要；ImGui 只编进 Debugger DLL 并从中导出 API，保证全进程一个 ImGui 上下文 | 不公开自定义面板（能力缺失）；单独 imgui.dll（多一个文件，非必需） |
 | D19 | CI 用 GitHub Actions 出包 | 已有 Windows/Linux 构建流水线，扩展即可 | 本地手工打包 |
@@ -232,7 +232,7 @@ Engine/
     Debugger/                 # 面板（Overlay/FontLoader 公开，ImGui API 从 Debugger DLL 导出）
 ```
 
-include 根目录统一为 `Engine/`，所有引擎头一律 `<Atom/...>`。
+include 根目录统一为 `../../Engine`，所有引擎头一律 `<Atom/...>`。
 
 ### 4.2 安装树
 
@@ -365,7 +365,7 @@ Atom 风格的 `Panel`/`Widget` 包装层），这样用户不必直接面对原
 
 ### 4.4 public / internal 头文件边界
 
-**安装**：`Engine/Atom/` 下除下列排除项外的全部 `.hpp`。
+**安装**：`../../Engine/Atom` 下除下列排除项外的全部 `.hpp`。
 
 **排除（internal）**：
 
@@ -584,58 +584,58 @@ set_target_properties(Atom_Runtime PROPERTIES EXPORT_NAME Runtime)
 # ... 其余同理
 
 install(TARGETS ${ATOM_SDK_TARGETS}
-    EXPORT AtomTargets
-    RUNTIME DESTINATION bin
-    LIBRARY DESTINATION lib
-    ARCHIVE DESTINATION lib)
+        EXPORT AtomTargets
+        RUNTIME DESTINATION bin
+        LIBRARY DESTINATION lib
+        ARCHIVE DESTINATION lib)
 
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/Engine/Atom/"
-    DESTINATION include/Atom
-    FILES_MATCHING PATTERN "*.hpp"
-    PATTERN "Backend/SDL3" EXCLUDE
-    PATTERN "Backend/SDLGPU" EXCLUDE
-    PATTERN "Backend/Composition" EXCLUDE
-    PATTERN "Backend/Extension" EXCLUDE
-    PATTERN "Platform/Entry" EXCLUDE)
+install(DIRECTORY "../../Engine/Atom"
+        DESTINATION include/Atom
+        FILES_MATCHING PATTERN "*.hpp"
+        PATTERN "Backend/SDL3" EXCLUDE
+        PATTERN "Backend/SDLGPU" EXCLUDE
+        PATTERN "Backend/Composition" EXCLUDE
+        PATTERN "Backend/Extension" EXCLUDE
+        PATTERN "Platform/Entry" EXCLUDE)
 
 # 第三方头：Debugger 的自定义面板需要 imgui.h；Scripting 的绑定需要 lua 头
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/ThirdParty/ImGUI"
-    DESTINATION include/imgui
-    FILES_MATCHING PATTERN "*.h")
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/ThirdParty/Lua"
-    DESTINATION include/lua
-    FILES_MATCHING PATTERN "*.h")
+install(DIRECTORY "../../ThirdParty/ImGUI"
+        DESTINATION include/imgui
+        FILES_MATCHING PATTERN "*.h")
+install(DIRECTORY "../../ThirdParty/Lua"
+        DESTINATION include/lua
+        FILES_MATCHING PATTERN "*.h")
 
 # 让 Atom::Debugger / Atom::Scripting 带上第三方头的 include 路径
 target_include_directories(Atom_Debugger INTERFACE
-    $<INSTALL_INTERFACE:include>
-    $<INSTALL_INTERFACE:include/imgui>)
+        $<INSTALL_INTERFACE:include>
+        $<INSTALL_INTERFACE:include/imgui>)
 target_include_directories(Atom_Scripting INTERFACE
-    $<INSTALL_INTERFACE:include>
-    $<INSTALL_INTERFACE:include/lua>)
+        $<INSTALL_INTERFACE:include>
+        $<INSTALL_INTERFACE:include/lua>)
 
 install(EXPORT AtomTargets
-    NAMESPACE Atom::
-    FILE AtomTargets.cmake
-    DESTINATION share/Atom/cmake)
+        NAMESPACE Atom::
+        FILE AtomTargets.cmake
+        DESTINATION share/Atom/cmake)
 
 include(CMakePackageConfigHelpers)
 configure_package_config_file(
-    "${PROJECT_SOURCE_DIR}/cmake/AtomConfig.cmake.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/AtomConfig.cmake"
-    INSTALL_DESTINATION share/Atom/cmake)
+        "../../cmake/AtomConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/AtomConfig.cmake"
+        INSTALL_DESTINATION share/Atom/cmake)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/AtomConfig.cmake"
-    DESTINATION share/Atom/cmake)
-install(FILES "${PROJECT_SOURCE_DIR}/cmake/AtomHelpers.cmake"
-    DESTINATION share/Atom/cmake)
+        DESTINATION share/Atom/cmake)
+install(FILES "../../cmake/AtomHelpers.cmake"
+        DESTINATION share/Atom/cmake)
 
 # 没有这个版本文件，find_package(Atom 0.1) 会直接失败
 write_basic_package_version_file(
-    "${CMAKE_CURRENT_BINARY_DIR}/AtomConfigVersion.cmake"
-    VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion)
+        "${CMAKE_CURRENT_BINARY_DIR}/AtomConfigVersion.cmake"
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/AtomConfigVersion.cmake"
-    DESTINATION share/Atom/cmake)
+        DESTINATION share/Atom/cmake)
 ```
 
 第三方 API 的导出定义（Windows；Linux 用 `visibility("default")` 的等价写法）：

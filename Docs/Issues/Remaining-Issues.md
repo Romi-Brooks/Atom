@@ -170,7 +170,7 @@
 
 ### ARCH-107：统一资源系统与 VFS
 
-- [x] `Atom_FS` 第一阶段完成：`AssetPath`、只读 `IFile`（含 `Tell`/`Seek`/`ReadNext` 顺序游标）、`IFileSystem`、`NativeFileSystem`、`MemoryFileSystem`、`OverlayFileSystem`、`Vfs` 挂载表、`PackageFileSystem`（APKG v2 只读挂载，`List` 使用目录表）。完整设计见 `../Plans/Specs/Subsystem-Plans-CN.md`；CTest：`Atom_FS.AssetPath` / `NativeFileSystem` / `MemoryFileSystem` / `OverlayVfs` / `VfsMount`。APKG 往返和损坏包测试见 `Atom_Packager.PackageBuilder`。
+- [x] `Atom_FS` 第一阶段完成：`AssetPath`、只读 `IFile`（含 `Tell`/`Seek`/`ReadNext` 顺序游标）、`IFileSystem`、`NativeFileSystem`、`MemoryFileSystem`、`OverlayFileSystem`、`Vfs` 挂载表、`PackageFileSystem`（APKG v2 只读挂载，`List` 使用目录表）。完整设计见 `../Plans/Subsystem-Plans-CN.md`；CTest：`Atom_FS.AssetPath` / `NativeFileSystem` / `MemoryFileSystem` / `OverlayVfs` / `VfsMount`。APKG 往返和损坏包测试见 `Atom_Packager.PackageBuilder`。
 - [x] `Atom_Assets` 资源层（阶段 B）：`AssetKind`、`ResourceId`（path+kind+variant）、`ResourceHandle<T>`、`IResourceLoader`/`TypedResourceLoader`、`ResourceManager` 去重缓存与 `SetRecycleCallback`（最后句柄释放时回调，供 C1 帧边界回收）。CTest：`Atom_Assets.ResourceManager`。
 - [x] 阶段 C2 Script：`LuaLoader::LoadScript/ReloadScript(IFileSystem, AssetPath)` 走 `IFile` + `luaL_loadbuffer`；`LoadScriptSource` 支持执行已缓存源码；`ScriptSourceLoader` 产出可共享的 `std::string` 资源。旧裸磁盘路径 API 已移除。
 - [x] 阶段 C1 Texture：`DecodedImageLoader` + `LoadTextureFileSystem` + `TextureCache`/`TextureHandle`；GPU 销毁走 `Renderer2D::EnqueueDeferredTextureDestroy` + `FlushDeferredTextureDestroys`（帧外）。
@@ -183,7 +183,7 @@
 - [ ] 定义跨后端的文件与目录遮蔽、帧级热重载切换，以及原生路径在外部并发更换链接时的句柄级隔离。
 - [ ] 后续增加异步加载、热重载、依赖图和内存预算（依赖 Job System）。
 - 验收：Texture、AudioClip、Script 可通过统一 URI 加载并共享资源（已通过 `Atom_Assets.StageDAcceptance` 验证）。
-- 实施阶段划分（A/B/C/D）、待决问题与当前进度见 `../Plans/Specs/Subsystem-Plans-CN.md`。
+- 实施阶段划分（A/B/C/D）、待决问题与当前进度见 `../Plans/Subsystem-Plans-CN.md`。
 
 ### ARCH-108：Entity 职责拆分（ECS 前置）
 
@@ -283,10 +283,10 @@ decoder、打开的文件句柄和流式 source 的缓冲就常驻到 `Reset()` 
 
 > 状态说明：Time 模块已接入主循环，本节前两项已完成；剩余为音频/渲染对齐等后续调度。
 
-- [x] 将逻辑更新与渲染帧率解耦，支持 accumulator、最大追帧次数和插值。（`Time/` 分域时钟 + 固定步 accumulator + max catch-up + alpha；见 `../Plans/Specs/Subsystem-Plans-CN.md`）
+- [x] 将逻辑更新与渲染帧率解耦，支持 accumulator、最大追帧次数和插值。（`Time/` 分域时钟 + 固定步 accumulator + max catch-up + alpha；见 `../Plans/Subsystem-Plans-CN.md`）
 - [x] 明确 Event → Fixed Update → Variable Update → Render → Present 顺序。（`Runtime::Application::Run` 已落地）
 - [ ] 接入细节：physics domain（120Hz）已创建但未被 `Application::Run()` 消费；alpha 插值系数尚无消费方（依赖精灵/变换状态，归 ECS/渲染范畴）。
-- [ ] P3 音频设备钟 `SyncTo`、卡点与 A/V 对齐（设计见 `../Plans/Specs/Subsystem-Plans-CN.md`）。
+- [ ] P3 音频设备钟 `SyncTo`、卡点与 A/V 对齐（设计见 `../Plans/Subsystem-Plans-CN.md`）。
 - [ ] P4 渲染插值与统一 shader time（同上）。
 
 ### CORE-002：InputSystem
@@ -696,7 +696,7 @@ JobSystem 支持固定 worker、依赖任务、优先级和协助等待。已修
 - [ ] 用户新增 shader 不得修改 Atom 内部 `Render/Shader/AtomShaders.cmake`；引擎只维护内置 shader 默认包。
 - [ ] 工具负责 GLSL → SPIR-V，并按目标平台生成可选 DXIL/MSL 变体及 reflection metadata。
 - [!] 本轮暂不实现编译器和外部项目 CMake 集成，先冻结资源包格式与公共 pipeline 描述。
-- 关联：圆角 SDF 蒙版「可插拔」拆分与 shader 通用/专属分层的完整设计见 `../Plans/Specs/Subsystem-Plans-CN.md`（职责边界：游戏侧不得反向修改引擎侧 `AtomShaders.cmake`）。
+- 关联：圆角 SDF 蒙版「可插拔」拆分与 shader 通用/专属分层的完整设计见 `../Plans/Subsystem-Plans-CN.md`（职责边界：游戏侧不得反向修改引擎侧 `AtomShaders.cmake`）。
 
 ### CORE-009：Utilities 目录职责与命名
 
